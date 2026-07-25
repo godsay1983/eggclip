@@ -455,10 +455,7 @@ pub fn remove_trusted_device(
     let path = database_path(&app)?;
     let mut connection =
         open_database(path).map_err(|error| format!("无法打开本地数据库：{error}"))?;
-    #[cfg(windows)]
-    let mut store = crate::secret_store::WindowsCredentialSecretStore;
-    #[cfg(not(windows))]
-    let mut store = crate::secret_store::UnavailableSecretStore;
+    let mut store = crate::secret_store::platform_secret_store();
     let mut rotation = crate::pairing::revoke_device_and_rotate_space_key(
         &mut connection,
         &mut store,
@@ -860,10 +857,7 @@ fn persist_and_broadcast_authenticated_local_clipboard(
     if space.space.state != SpaceState::Active || space.encrypted_space_key_ref.is_none() {
         return Err(());
     }
-    #[cfg(windows)]
-    let secret_store = crate::secret_store::WindowsCredentialSecretStore;
-    #[cfg(not(windows))]
-    let secret_store = crate::secret_store::UnavailableSecretStore;
+    let secret_store = crate::secret_store::platform_secret_store();
     let mut space_key = load_space_key(&connection, &secret_store, space_id).map_err(|_| ())?;
     let persisted_payload = (|| -> Result<serde_json::Value, ()> {
         let encrypted_content = encrypt_local_clipboard_content(&space_key, space_id, item)?;
@@ -1445,10 +1439,7 @@ fn try_accept_pairing_client_hello(
             return PairingClientHelloRoute::Rejected(PocRejectionReason::PairingInternalError)
         }
     };
-    #[cfg(windows)]
-    let mut store = crate::secret_store::WindowsCredentialSecretStore;
-    #[cfg(not(windows))]
-    let mut store = crate::secret_store::UnavailableSecretStore;
+    let mut store = crate::secret_store::platform_secret_store();
 
     let server_ephemeral_secret = match random_x25519_secret() {
         Ok(secret) => secret,
@@ -1508,10 +1499,7 @@ fn try_accept_pairing_auth_proof(app: &AppHandle, peer: &str, text: &str) -> Pai
     let peer_space_key_version = handshake.peer_space_key_version;
     let server_auth_proof_message_id = Uuid::now_v7().to_string();
     let auth_ok_message_id = Uuid::now_v7().to_string();
-    #[cfg(windows)]
-    let identity_store = crate::secret_store::WindowsCredentialSecretStore;
-    #[cfg(not(windows))]
-    let identity_store = crate::secret_store::UnavailableSecretStore;
+    let identity_store = crate::secret_store::platform_secret_store();
     let server_identity_private_seed = match crate::identity::IdentitySecretStore::load_seed(
         &identity_store,
         &handshake.server_identity_private_key_ref,
@@ -1700,10 +1688,7 @@ fn build_space_key_delivery_frame(
     let space_id = Uuid::parse_str(&accepted.space_id).map_err(|_| ())?;
     let path = database_path(app).map_err(|_| ())?;
     let connection = open_database(path).map_err(|_| ())?;
-    #[cfg(windows)]
-    let store = crate::secret_store::WindowsCredentialSecretStore;
-    #[cfg(not(windows))]
-    let store = crate::secret_store::UnavailableSecretStore;
+    let store = crate::secret_store::platform_secret_store();
     let mut space_key = load_space_key(&connection, &store, space_id).map_err(|_| ())?;
     let space = SpaceRepository::new(&connection)
         .get(space_id)
@@ -2037,10 +2022,7 @@ fn validate_authenticated_live_item(
         local_device_id,
         origin_is_trusted,
     )?;
-    #[cfg(windows)]
-    let secret_store = crate::secret_store::WindowsCredentialSecretStore;
-    #[cfg(not(windows))]
-    let secret_store = crate::secret_store::UnavailableSecretStore;
+    let secret_store = crate::secret_store::platform_secret_store();
     let mut space_key =
         load_space_key(&connection, &secret_store, context.space_id).map_err(|_| ())?;
     let expected_digest = content_hmac_digest(&space_key, &item.content).map_err(|_| ());
@@ -2127,10 +2109,7 @@ fn handle_inbound_space_key_rotation(
         .ok_or(())?;
     let path = database_path(app).map_err(|_| ())?;
     let mut connection = open_database(path).map_err(|_| ())?;
-    #[cfg(windows)]
-    let mut store = crate::secret_store::WindowsCredentialSecretStore;
-    #[cfg(not(windows))]
-    let mut store = crate::secret_store::UnavailableSecretStore;
+    let mut store = crate::secret_store::platform_secret_store();
     let key_version = crate::pairing::client_join::accept_trusted_space_key_rotation(
         payload.clone(),
         &mut connection,
@@ -2276,10 +2255,7 @@ fn handle_inbound_item_batch(
     let received_at = now_ms().map_err(|_| ())?;
     let path = database_path(app).map_err(|_| ())?;
     let connection = open_database(path).map_err(|_| ())?;
-    #[cfg(windows)]
-    let secret_store = crate::secret_store::WindowsCredentialSecretStore;
-    #[cfg(not(windows))]
-    let secret_store = crate::secret_store::UnavailableSecretStore;
+    let secret_store = crate::secret_store::platform_secret_store();
     let mut space_key = load_space_key(&connection, &secret_store, space_id).map_err(|_| ())?;
     let mut acked = Vec::new();
     let result = (|| -> Result<(), ()> {
@@ -2362,10 +2338,7 @@ fn respond_to_request_range(
         .ok_or(())?;
     let path = database_path(app).map_err(|_| ())?;
     let connection = open_database(path).map_err(|_| ())?;
-    #[cfg(windows)]
-    let secret_store = crate::secret_store::WindowsCredentialSecretStore;
-    #[cfg(not(windows))]
-    let secret_store = crate::secret_store::UnavailableSecretStore;
+    let secret_store = crate::secret_store::platform_secret_store();
     let mut space_key = load_space_key(&connection, &secret_store, space_id).map_err(|_| ())?;
     let result = (|| -> Result<ItemBatchPayload, ()> {
         let repository = ClipboardRepository::new(&connection);
@@ -2494,10 +2467,7 @@ fn persist_authenticated_remote_history_if_possible(
         return Ok(AuthenticatedRemoteHistoryOutcome::SkippedMissingTrustGraph);
     }
 
-    #[cfg(windows)]
-    let secret_store = crate::secret_store::WindowsCredentialSecretStore;
-    #[cfg(not(windows))]
-    let secret_store = crate::secret_store::UnavailableSecretStore;
+    let secret_store = crate::secret_store::platform_secret_store();
     let mut space_key = load_space_key(&connection, &secret_store, space_id).map_err(|_| ())?;
     let plaintext = ClipboardText::parse(item.content.clone()).map_err(|_| ())?;
     let encrypted_content = encrypt_local_clipboard_content(&space_key, space_id, &plaintext);

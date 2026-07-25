@@ -336,7 +336,6 @@ pub fn start_clipboard_monitor(app: AppHandle) {
     }
 }
 
-#[cfg(target_os = "windows")]
 fn classify_monitored_update(
     app: &AppHandle,
     item: &ClipboardText,
@@ -359,11 +358,80 @@ fn clipboard_sequence() -> Option<u64> {
     None
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "linux")]
+const LINUX_POLL_INTERVAL: Duration = Duration::from_millis(500);
+
+// Linux exposes no clipboard-change event, so the monitor polls on a short
+// interval and deduplicates by content digest. The suppression tracker still
+// swallows the first echo of a remote write before the digest guard applies.
+#[cfg(target_os = "linux")]
+pub fn start_clipboard_monitor(app: AppHandle) {
+    let monitor_app = app.clone();
+    let spawn_result = std::thread::Builder::new()
+        .name("eggclip-clipboard-monitor".to_owned())
+        .spawn(move || {
+            // A single long-lived clipboard handle: arboard spawns a worker
+            // thread per instance on X11, so creating one per poll would leak.
+            let mut clipboard = match arboard::Clipboard::new() {
+                Ok(clipboard) => clipboard,
+                Err(error) => {
+                    let _ = monitor_app.emit(
+                        "clipboard://monitor-error",
+                        format!("无法启动 Linux 剪贴板监听：{error}"),
+                    );
+                    return;
+                }
+            };
+            let mut last_digest: Option<u64> = None;
+            loop {
+                std::thread::sleep(LINUX_POLL_INTERVAL);
+                // Empty or non-text clipboard content arrives as an error here.
+                let text = match clipboard.get_text() {
+                    Ok(text) => text,
+                    Err(_) => continue,
+                };
+                let item = match ClipboardText::parse(text) {
+                    Ok(item) => item,
+                    Err(_) => continue,
+                };
+                if last_digest == Some(item.digest()) {
+                    continue;
+                }
+                last_digest = Some(item.digest());
+
+                let source = match classify_monitored_update(&monitor_app, &item) {
+                    Ok(source) => source,
+                    Err(error) => {
+                        let _ = monitor_app.emit("clipboard://monitor-error", error);
+                        continue;
+                    }
+                };
+                if source == ClipboardEventSource::RemoteWriteEcho {
+                    continue;
+                }
+
+                crate::transport::schedule_authenticated_local_clipboard(
+                    &monitor_app,
+                    item.clone(),
+                );
+
+                let _ = monitor_app.emit("clipboard://local-text", ClipboardMonitorEvent { item });
+            }
+        });
+
+    if let Err(error) = spawn_result {
+        let _ = app.emit(
+            "clipboard://monitor-error",
+            format!("无法创建剪贴板监听线程：{error}"),
+        );
+    }
+}
+
+#[cfg(all(not(target_os = "windows"), not(target_os = "linux")))]
 pub fn start_clipboard_monitor(app: AppHandle) {
     let _ = app.emit(
         "clipboard://monitor-error",
-        "当前版本只支持 Windows 剪贴板事件监听",
+        "当前版本只支持 Windows 和 Linux 剪贴板事件监听",
     );
 }
 
@@ -409,11 +477,13 @@ fn read_registered_clipboard_permission(name: &str) -> Option<bool> {
     Some(value == Some(1))
 }
 
+#[cfg(any(target_os = "windows", test))]
 fn decode_clipboard_dword(bytes: &[u8]) -> Option<u32> {
     let value: [u8; 4] = bytes.get(..4)?.try_into().ok()?;
     Some(u32::from_ne_bytes(value))
 }
 
+#[cfg(any(target_os = "windows", test))]
 fn clipboard_markers_allow_sync(
     exclude_from_monitoring: bool,
     can_upload_to_cloud: Option<bool>,

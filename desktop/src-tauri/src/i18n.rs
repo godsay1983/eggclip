@@ -27,7 +27,7 @@ pub fn resolve_effective_locale(
 }
 
 pub fn effective_locale(language_mode: &LanguageMode) -> SupportedLocale {
-    let system_locale = windows_user_locale_name();
+    let system_locale = system_locale_name();
     resolve_effective_locale(language_mode, system_locale.as_deref())
 }
 
@@ -41,7 +41,7 @@ fn resolve_system_locale(value: Option<&str>) -> SupportedLocale {
 }
 
 #[cfg(windows)]
-fn windows_user_locale_name() -> Option<String> {
+fn system_locale_name() -> Option<String> {
     use windows_sys::Win32::Globalization::GetUserDefaultLocaleName;
 
     // Windows defines LOCALE_NAME_MAX_LENGTH as 85 including the terminator.
@@ -55,8 +55,18 @@ fn windows_user_locale_name() -> Option<String> {
     String::from_utf16(&buffer[..length as usize - 1]).ok()
 }
 
-#[cfg(not(windows))]
-fn windows_user_locale_name() -> Option<String> {
+#[cfg(target_os = "linux")]
+fn system_locale_name() -> Option<String> {
+    // POSIX locale variables carry values like `zh_CN.UTF-8`; the resolver only
+    // needs the language prefix.
+    std::env::var("LC_ALL")
+        .or_else(|_| std::env::var("LC_MESSAGES"))
+        .or_else(|_| std::env::var("LANG"))
+        .ok()
+}
+
+#[cfg(all(not(windows), not(target_os = "linux")))]
+fn system_locale_name() -> Option<String> {
     None
 }
 

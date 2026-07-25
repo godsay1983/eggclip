@@ -51,10 +51,7 @@ pub fn list_clipboard_history_preview(app: AppHandle) -> Result<Vec<HistoryItemS
     let records = ClipboardRepository::new(&connection)
         .list_recent_all(HISTORY_PREVIEW_LIMIT)
         .map_err(|error| format!("无法读取历史记录：{error}"))?;
-    #[cfg(windows)]
-    let secret_store = crate::secret_store::WindowsCredentialSecretStore;
-    #[cfg(not(windows))]
-    let secret_store = crate::secret_store::UnavailableSecretStore;
+    let secret_store = crate::secret_store::platform_secret_store();
     Ok(records
         .iter()
         .map(|record| {

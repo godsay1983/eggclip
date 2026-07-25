@@ -112,10 +112,7 @@ async fn connect_trusted_peer_inner(
         .map_err(|_| pairing_error(AppErrorCode::PairingStorageFailed, false))?;
     let mut connection = open_database(path)
         .map_err(|_| pairing_error(AppErrorCode::PairingStorageFailed, false))?;
-    #[cfg(windows)]
-    let mut secret_store = crate::secret_store::WindowsCredentialSecretStore;
-    #[cfg(not(windows))]
-    let mut secret_store = crate::secret_store::UnavailableSecretStore;
+    let mut secret_store = crate::secret_store::platform_secret_store();
     let mut started = PairingClientHandshake::start_from_join_attempt(
         join_runtime,
         &attempt_id,
@@ -216,10 +213,7 @@ async fn connect_saved_trusted_peer_at(
         .get_in_space(space_id, device_id)
         .map_err(|_| "无法读取可信设备".to_string())?
         .ok_or_else(|| "可信设备不存在".to_string())?;
-    #[cfg(windows)]
-    let mut secret_store = crate::secret_store::WindowsCredentialSecretStore;
-    #[cfg(not(windows))]
-    let mut secret_store = crate::secret_store::UnavailableSecretStore;
+    let mut secret_store = crate::secret_store::platform_secret_store();
     let started = PairingClientHandshake::start_from_trusted_device(
         &space,
         &coordinator,

@@ -365,10 +365,7 @@ pub fn create_local_sync_space(
     display_name: String,
 ) -> Result<SyncSpaceSummary, String> {
     let path = database_path(&app)?;
-    #[cfg(windows)]
-    let mut store = crate::secret_store::WindowsCredentialSecretStore;
-    #[cfg(not(windows))]
-    let mut store = crate::secret_store::UnavailableSecretStore;
+    let mut store = crate::secret_store::platform_secret_store();
 
     create_sync_space_at_path(&path, &mut store, &display_name, now_ms()?)
         .map_err(|error| format!("无法创建同步空间：{error}"))
@@ -390,10 +387,7 @@ pub fn delete_local_sync_space(
     let path = database_path(&app)?;
     let mut connection =
         open_database(path).map_err(|error| format!("无法打开本地数据库：{error}"))?;
-    #[cfg(windows)]
-    let mut store = crate::secret_store::WindowsCredentialSecretStore;
-    #[cfg(not(windows))]
-    let mut store = crate::secret_store::UnavailableSecretStore;
+    let mut store = crate::secret_store::platform_secret_store();
 
     delete_sync_space_in_database(&mut connection, &mut store, space_id, now_ms()?).map_err(
         |error| match error {
@@ -422,20 +416,14 @@ pub fn leave_member_sync_space(
         return Err("只有成员空间可以执行离开操作".to_owned());
     }
     crate::transport::disconnect_authenticated_space(&app, space_id, "leftSpace");
-    #[cfg(windows)]
-    let mut store = crate::secret_store::WindowsCredentialSecretStore;
-    #[cfg(not(windows))]
-    let mut store = crate::secret_store::UnavailableSecretStore;
+    let mut store = crate::secret_store::platform_secret_store();
     leave_member_space_in_database(&mut connection, &mut store, space_id, now_ms()?)
         .map_err(|error| format!("无法离开同步空间：{error}"))
 }
 
 pub fn ensure_default_sync_space(app: tauri::AppHandle) -> Result<SyncSpaceSummary, String> {
     let path = database_path(&app)?;
-    #[cfg(windows)]
-    let mut store = crate::secret_store::WindowsCredentialSecretStore;
-    #[cfg(not(windows))]
-    let mut store = crate::secret_store::UnavailableSecretStore;
+    let mut store = crate::secret_store::platform_secret_store();
 
     ensure_default_sync_space_at_path(&path, &mut store, now_ms()?)
         .map_err(|error| format!("无法初始化默认同步空间：{error}"))
@@ -464,10 +452,7 @@ pub fn run_space_hmac_diagnostic(
 ) -> Result<SpaceHmacDiagnosticSummary, String> {
     let path = database_path(&app)?;
     let connection = open_database(path).map_err(|error| format!("无法打开本地数据库：{error}"))?;
-    #[cfg(windows)]
-    let store = crate::secret_store::WindowsCredentialSecretStore;
-    #[cfg(not(windows))]
-    let store = crate::secret_store::UnavailableSecretStore;
+    let store = crate::secret_store::platform_secret_store();
     run_space_hmac_diagnostic_in_database(&connection, &store, now_ms()?)
         .map_err(|error| format!("无法运行空间密钥 HMAC 诊断：{error}"))
 }
@@ -478,10 +463,7 @@ pub fn create_pairing_invitation(
     space_id: String,
 ) -> Result<PairingInvitationSummary, String> {
     let path = database_path(&app)?;
-    #[cfg(windows)]
-    let mut store = crate::secret_store::WindowsCredentialSecretStore;
-    #[cfg(not(windows))]
-    let mut store = crate::secret_store::UnavailableSecretStore;
+    let mut store = crate::secret_store::platform_secret_store();
 
     let mut summary = create_pairing_invitation_at_path(&path, &mut store, &space_id, now_ms()?)
         .map_err(|error| match error {

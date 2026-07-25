@@ -118,6 +118,50 @@ impl SecretBytesStore for WindowsCredentialSecretStore {
     }
 }
 
+#[cfg(target_os = "linux")]
+pub struct LinuxSecretServiceStore;
+
+#[cfg(target_os = "linux")]
+const SECRET_SERVICE_NAME: &str = "com.eggclip.desktop";
+
+#[cfg(target_os = "linux")]
+impl SecretBytesStore for LinuxSecretServiceStore {
+    fn load_secret(&self, secret_ref: &str) -> Result<Option<Vec<u8>>, SecretStoreError> {
+        let entry = secret_service_entry(secret_ref)?;
+        match entry.get_secret() {
+            Ok(secret) => Ok(Some(secret)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(error) => Err(SecretStoreError::Unavailable(format!(
+                "Linux Secret Service read failed: {error}"
+            ))),
+        }
+    }
+
+    fn save_secret(&mut self, secret_ref: &str, secret: &[u8]) -> Result<(), SecretStoreError> {
+        let entry = secret_service_entry(secret_ref)?;
+        entry.set_secret(secret).map_err(|error| {
+            SecretStoreError::Unavailable(format!("Linux Secret Service write failed: {error}"))
+        })
+    }
+
+    fn delete_secret(&mut self, secret_ref: &str) -> Result<(), SecretStoreError> {
+        let entry = secret_service_entry(secret_ref)?;
+        match entry.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(error) => Err(SecretStoreError::Unavailable(format!(
+                "Linux Secret Service delete failed: {error}"
+            ))),
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn secret_service_entry(secret_ref: &str) -> Result<keyring::Entry, SecretStoreError> {
+    keyring::Entry::new(SECRET_SERVICE_NAME, secret_ref).map_err(|error| {
+        SecretStoreError::Unavailable(format!("Linux Secret Service is unavailable: {error}"))
+    })
+}
+
 pub struct UnavailableSecretStore;
 
 impl SecretBytesStore for UnavailableSecretStore {
@@ -155,4 +199,16 @@ impl Drop for CredentialHandle {
 #[cfg(windows)]
 fn wide_null(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// The credential backend used by the current platform. Windows uses Credential
+/// Manager, Linux uses the Secret Service D-Bus API, and other platforms have no
+/// verified backend yet.
+pub fn platform_secret_store() -> impl SecretBytesStore {
+    #[cfg(windows)]
+    return WindowsCredentialSecretStore;
+    #[cfg(target_os = "linux")]
+    return LinuxSecretServiceStore;
+    #[cfg(all(not(windows), not(target_os = "linux")))]
+    return UnavailableSecretStore;
 }

@@ -115,9 +115,9 @@
 
 ```powershell
 cd D:\Develop\eggclip\desktop\src-tauri
-cargo run --bin clipboard_marker_sample -- exclude-monitoring
-cargo run --bin clipboard_marker_sample -- cloud-deny
-cargo run --bin clipboard_marker_sample -- inspect
+cargo run --example clipboard_marker_sample -- exclude-monitoring
+cargo run --example clipboard_marker_sample -- cloud-deny
+cargo run --example clipboard_marker_sample -- inspect
 ```
 
 验证方式：保持桌面端运行并打开面板，分别写入样本后确认“当前剪贴板”不会更新为新的本机同步候选；`inspect` 只输出标记状态，不输出剪贴板正文。

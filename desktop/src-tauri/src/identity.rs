@@ -74,10 +74,7 @@ pub fn load_local_device_identity(
     app: tauri::AppHandle,
 ) -> Result<LocalDeviceIdentitySummary, String> {
     let path = database_path(&app)?;
-    #[cfg(windows)]
-    let mut store = crate::secret_store::WindowsCredentialSecretStore;
-    #[cfg(not(windows))]
-    let mut store = crate::secret_store::UnavailableSecretStore;
+    let mut store = crate::secret_store::platform_secret_store();
     ensure_local_device_identity_at_path(&path, &mut store, now_ms()?)
         .map_err(|error| format!("无法加载本机设备身份：{error}"))
 }

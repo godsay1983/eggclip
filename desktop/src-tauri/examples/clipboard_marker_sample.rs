@@ -19,7 +19,7 @@ fn main() -> Result<(), String> {
         "inspect" => inspect_markers()?,
         _ => {
             eprintln!(
-                "Usage: cargo run --bin clipboard_marker_sample -- <exclude-monitoring|cloud-deny|both|inspect>"
+                "Usage: cargo run --example clipboard_marker_sample -- <exclude-monitoring|cloud-deny|both|inspect>"
             );
             return Ok(());
         }
