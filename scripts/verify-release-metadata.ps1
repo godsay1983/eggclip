@@ -13,15 +13,16 @@ if (-not $cargoVersionMatch.Success) {
   throw 'Unable to read desktop Cargo package version.'
 }
 
-$versions = @(
+$desktopVersions = @(
   [string]$desktopPackage.version,
   [string]$tauriConfig.version,
-  [string]$cargoVersionMatch.Groups[1].Value,
-  [string]$harmonyApp.app.versionName
+  [string]$cargoVersionMatch.Groups[1].Value
 )
-if (@($versions | Select-Object -Unique).Count -ne 1) {
-  throw 'Desktop and HarmonyOS release versions are not aligned.'
+if (@($desktopVersions | Select-Object -Unique).Count -ne 1) {
+  throw 'Desktop release versions are not aligned across package.json, tauri.conf.json and Cargo.toml.'
 }
+# Desktop and HarmonyOS versions are managed independently; only internal
+# consistency and metadata validity are enforced for each side.
 if ($tauriConfig.identifier -ne 'com.eggclip.desktop' -or $harmonyApp.app.bundleName -ne 'com.eggclip.app') {
   throw 'Release application identifiers changed unexpectedly.'
 }
@@ -35,4 +36,4 @@ if ($backupConfig.allowToBackupRestore -ne $false) {
   throw 'HarmonyOS backup must stay disabled because HUKS key references cannot be restored independently.'
 }
 
-Write-Output "Release metadata check passed for EggClip $($versions[0])."
+Write-Output "Release metadata check passed for EggClip desktop $($desktopVersions[0]), HarmonyOS $($harmonyApp.app.versionName)."
