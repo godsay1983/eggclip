@@ -4,19 +4,22 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(not(target_os = "linux"))]
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, Manager, Monitor, PhysicalPosition,
 };
+use tauri::{AppHandle, Emitter, Manager, Monitor, PhysicalPosition};
 
 use crate::i18n::{effective_locale, SupportedLocale};
 use crate::panel_position::{self, Rect, Size};
 
+#[cfg(not(target_os = "linux"))]
 const TRAY_ID: &str = "eggclip-tray";
 const RECENT_BLUR_DURATION: Duration = Duration::from_millis(350);
 const TRAY_STATUS_REFRESH_INTERVAL: Duration = Duration::from_secs(1);
 
+#[cfg(not(target_os = "linux"))]
 pub struct TrayStatusState {
     open_item: MenuItem<tauri::Wry>,
     status_item: MenuItem<tauri::Wry>,
@@ -78,7 +81,16 @@ impl PanelState {
     }
 }
 
-pub fn create_tray(app: &AppHandle) -> tauri::Result<(TrayIcon, TrayStatusState)> {
+#[cfg(not(target_os = "linux"))]
+pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
+    let (tray_icon, tray_status) = create_tray(app)?;
+    app.manage(tray_icon);
+    app.manage(tray_status);
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn create_tray(app: &AppHandle) -> tauri::Result<(TrayIcon, TrayStatusState)> {
     let settings = crate::settings::load_app_settings(app.clone()).unwrap_or_default();
     let labels = tray_labels(
         effective_locale(&settings.language_mode),
@@ -189,6 +201,7 @@ pub fn start_status_task(app: AppHandle) {
         });
 }
 
+#[cfg(not(target_os = "linux"))]
 pub fn refresh_status(app: &AppHandle) {
     let settings = crate::settings::load_app_settings(app.clone()).unwrap_or_default();
     let online_count = crate::transport::authenticated_device_peers(app).len();
@@ -206,6 +219,185 @@ pub fn refresh_status(app: &AppHandle) {
     let _ = state.quit_item.set_text(labels.quit);
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
         let _ = tray.set_tooltip(Some(labels.tooltip));
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub fn refresh_status(app: &AppHandle) {
+    let settings = crate::settings::load_app_settings(app.clone()).unwrap_or_default();
+    let online_count = crate::transport::authenticated_device_peers(app).len();
+    let labels = tray_labels(
+        effective_locale(&settings.language_mode),
+        settings.sync_enabled,
+        online_count,
+    );
+    if let Some(handle) = app.try_state::<ksni::blocking::Handle<LinuxTray>>() {
+        let _ = handle.update(|tray| tray.labels = labels);
+    }
+}
+
+// Linux uses a StatusNotifierItem (ksni) tray because Tauri's libappindicator
+// backend never reports left clicks. The shared panel/menu actions below are
+// reused; only the tray surface differs.
+#[cfg(target_os = "linux")]
+pub struct LinuxTray {
+    app: AppHandle,
+    icon: Vec<ksni::Icon>,
+    labels: TrayLabels,
+}
+
+#[cfg(target_os = "linux")]
+impl ksni::Tray for LinuxTray {
+    fn id(&self) -> String {
+        "com.eggclip.desktop".to_owned()
+    }
+
+    fn title(&self) -> String {
+        "蛋定 Clip".to_owned()
+    }
+
+    fn icon_pixmap(&self) -> Vec<ksni::Icon> {
+        self.icon.clone()
+    }
+
+    fn tool_tip(&self) -> ksni::ToolTip {
+        ksni::ToolTip {
+            icon_name: String::new(),
+            icon_pixmap: Vec::new(),
+            title: self.labels.tooltip.clone(),
+            description: String::new(),
+        }
+    }
+
+    fn activate(&mut self, x: i32, y: i32) {
+        self.app.state::<PanelState>().mark_tray_press();
+        toggle_panel(&self.app, activate_anchor(&self.app, x, y));
+    }
+
+    fn watcher_offline(&self, _reason: ksni::OfflineReason) -> bool {
+        // Keep the service alive while the DE tray host restarts; ksni
+        // re-registers when the watcher comes back.
+        true
+    }
+
+    fn menu(&self) -> Vec<ksni::menu::MenuItem<Self>> {
+        use ksni::menu::{MenuItem, StandardItem};
+        vec![
+            StandardItem {
+                label: self.labels.open.clone(),
+                activate: Box::new(|tray: &mut Self| show_panel(&tray.app, None)),
+                ..Default::default()
+            }
+            .into(),
+            StandardItem {
+                label: self.labels.status.clone(),
+                enabled: false,
+                activate: Box::new(|_| {}),
+                ..Default::default()
+            }
+            .into(),
+            StandardItem {
+                label: self.labels.toggle_sync.clone(),
+                activate: Box::new(|tray: &mut Self| toggle_sync(&tray.app)),
+                ..Default::default()
+            }
+            .into(),
+            StandardItem {
+                label: self.labels.manage_devices.clone(),
+                activate: Box::new(|tray: &mut Self| {
+                    show_panel(&tray.app, None);
+                    let _ = tray.app.emit("tray://open-devices", ());
+                }),
+                ..Default::default()
+            }
+            .into(),
+            MenuItem::Separator,
+            StandardItem {
+                label: self.labels.about.clone(),
+                activate: Box::new(|tray: &mut Self| {
+                    show_panel(&tray.app, None);
+                    let _ = tray.app.emit("tray://open-about", ());
+                }),
+                ..Default::default()
+            }
+            .into(),
+            StandardItem {
+                label: self.labels.quit.clone(),
+                activate: Box::new(|tray: &mut Self| tray.app.exit(0)),
+                ..Default::default()
+            }
+            .into(),
+        ]
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn activate_anchor(app: &AppHandle, x: i32, y: i32) -> Option<Rect> {
+    // SNI hosts are not required to send useful Activate coordinates (Deepin
+    // sends 0,0). The pointer is on the tray icon at click time, so the cursor
+    // position is the most reliable anchor on X11; it can fail on Wayland.
+    if let Some(position) = app
+        .get_webview_window("main")
+        .and_then(|window| window.cursor_position().ok())
+    {
+        return Some(Rect {
+            x: position.x,
+            y: position.y,
+            width: 0.0,
+            height: 0.0,
+        });
+    }
+    if x == 0 && y == 0 {
+        return None;
+    }
+    Some(Rect {
+        x: f64::from(x),
+        y: f64::from(y),
+        width: 0.0,
+        height: 0.0,
+    })
+}
+
+#[cfg(target_os = "linux")]
+pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
+    use ksni::blocking::TrayMethods;
+
+    let settings = crate::settings::load_app_settings(app.clone()).unwrap_or_default();
+    let labels = tray_labels(
+        effective_locale(&settings.language_mode),
+        settings.sync_enabled,
+        0,
+    );
+    let icon = app
+        .default_window_icon()
+        .cloned()
+        .expect("EggClip application icon is missing");
+    let tray = LinuxTray {
+        app: app.clone(),
+        icon: vec![to_ksni_icon(&icon)],
+        labels,
+    };
+    // EggClip autostarts at login, possibly before the DE tray host is ready.
+    let handle = tray
+        .assume_sni_available(true)
+        .spawn()
+        .map_err(|error| std::io::Error::other(format!("无法启动系统托盘：{error}")))?;
+    app.manage(handle);
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn to_ksni_icon(image: &tauri::image::Image) -> ksni::Icon {
+    let rgba = image.rgba();
+    let mut data = Vec::with_capacity(rgba.len());
+    for pixel in rgba.chunks_exact(4) {
+        // SNI pixmap data is ARGB32 in network byte order.
+        data.extend_from_slice(&[pixel[3], pixel[0], pixel[1], pixel[2]]);
+    }
+    ksni::Icon {
+        width: image.width() as i32,
+        height: image.height() as i32,
+        data,
     }
 }
 
