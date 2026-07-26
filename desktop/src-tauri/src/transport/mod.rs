@@ -20,7 +20,7 @@ use crate::{
     pairing::{
         accept_pairing_auth_proof, accept_pairing_client_hello, accept_trusted_device_client_hello,
         load_space_key, resolve_active_sync_space_target_at_path, PairingError,
-        PairingServerAuthProofInput, PairingServerHelloDraft,
+        PairingServerAuthProofInput, PairingServerHelloDraft, ACTIVE_SYNC_SPACE_ID_KEY,
     },
     protocol::{
         parse_envelope, serialize_pre_auth_envelope, ClipboardItem as ProtocolClipboardItem,
@@ -830,9 +830,20 @@ fn persist_and_broadcast_authenticated_local_clipboard(
     item: &ClipboardText,
 ) -> Result<(AuthenticatedLocalBroadcastStatus, usize), ()> {
     let path = database_path(app).map_err(|_| ())?;
-    let (space_id, ambiguous_space) =
+    let (configured_space_id, ambiguous_space) =
         resolve_active_sync_space_target_at_path(&path, now_ms().map_err(|_| ())?)
             .map_err(|_| ())?;
+    let space_id = app
+        .state::<PocTransportRuntime>()
+        .authenticated_sessions
+        .lock()
+        .map(|sessions| {
+            resolve_authenticated_outbound_space(
+                configured_space_id,
+                sessions.values().map(|session| session.space_id),
+            )
+        })
+        .map_err(|_| ())?;
     let Some(space_id) = space_id else {
         let status = if ambiguous_space {
             AuthenticatedLocalBroadcastStatus::SkippedAmbiguousSpace
@@ -891,6 +902,20 @@ fn persist_and_broadcast_authenticated_local_clipboard(
         AuthenticatedLocalBroadcastStatus::SkippedNoAuthenticatedPeer
     };
     Ok((status, sent_peers))
+}
+
+fn resolve_authenticated_outbound_space(
+    configured_space_id: Option<Uuid>,
+    authenticated_space_ids: impl Iterator<Item = Uuid>,
+) -> Option<Uuid> {
+    let online_spaces = authenticated_space_ids.collect::<HashSet<_>>();
+    if configured_space_id.is_some_and(|space_id| online_spaces.contains(&space_id)) {
+        return configured_space_id;
+    }
+    if online_spaces.len() == 1 {
+        return online_spaces.into_iter().next();
+    }
+    configured_space_id
 }
 
 pub fn send_authenticated_clipboard_text(app: AppHandle, text: String) -> Result<usize, String> {
@@ -1778,6 +1803,9 @@ fn persist_trusted_pairing_device_in_connection(
             paired_at: Some(accepted_at),
             revoked_at: None,
         })
+        .map_err(|_| ())?;
+    SettingsRepository::new(&transaction)
+        .set(ACTIVE_SYNC_SPACE_ID_KEY, &space_id.to_string(), accepted_at)
         .map_err(|_| ())?;
     transaction.commit().map_err(|_| ())
 }
@@ -3107,6 +3135,48 @@ mod tests {
     }
 
     #[test]
+    fn outbound_space_prefers_the_configured_space_when_it_is_online() {
+        let configured_space_id = Uuid::now_v7();
+        let other_space_id = Uuid::now_v7();
+
+        assert_eq!(
+            resolve_authenticated_outbound_space(
+                Some(configured_space_id),
+                [other_space_id, configured_space_id].into_iter(),
+            ),
+            Some(configured_space_id)
+        );
+    }
+
+    #[test]
+    fn outbound_space_uses_the_only_online_space_when_the_saved_target_is_stale() {
+        let stale_space_id = Uuid::now_v7();
+        let online_space_id = Uuid::now_v7();
+
+        assert_eq!(
+            resolve_authenticated_outbound_space(
+                Some(stale_space_id),
+                [online_space_id].into_iter(),
+            ),
+            Some(online_space_id)
+        );
+    }
+
+    #[test]
+    fn outbound_space_does_not_guess_between_multiple_online_spaces() {
+        let first_online_space_id = Uuid::now_v7();
+        let second_online_space_id = Uuid::now_v7();
+
+        assert_eq!(
+            resolve_authenticated_outbound_space(
+                None,
+                [first_online_space_id, second_online_space_id].into_iter(),
+            ),
+            None
+        );
+    }
+
+    #[test]
     fn item_live_broadcast_excludes_source_and_encrypts_each_target_session() {
         let space_id = Uuid::now_v7();
         let inbound_peer = "windows-a-inbound".to_string();
@@ -3648,6 +3718,12 @@ mod tests {
         );
         assert_eq!(device.device.identity_public_key_ref, "peer-public-key");
         assert_eq!(device.paired_at, Some(1_700_000_001_000));
+        assert_eq!(
+            SettingsRepository::new(&connection)
+                .get(ACTIVE_SYNC_SPACE_ID_KEY)
+                .expect("active space setting should load"),
+            Some(space_id.to_string())
+        );
     }
 
     #[test]

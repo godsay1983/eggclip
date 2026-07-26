@@ -151,6 +151,24 @@ async function refreshTrustedDeviceState(): Promise<void> {
   );
 }
 
+async function refreshActiveSyncSpaceState(): Promise<void> {
+  try {
+    const activeSpaceId = await loadActiveSyncSpaceId();
+    snapshot.update((state) => ({
+      ...state,
+      syncSpace: {
+        ...state.syncSpace,
+        activeSpaceId,
+        hmacDiagnostic: activeSpaceId === state.syncSpace.activeSpaceId
+          ? state.syncSpace.hmacDiagnostic
+          : null,
+      },
+    }));
+  } catch (_) {
+    // A transient refresh failure must not downgrade an authenticated session.
+  }
+}
+
 export const shellSnapshot = {
   subscribe: snapshot.subscribe,
   setPocReceivePolicy(syncEnabled: boolean, autoReceiveEnabled: boolean) {
@@ -235,6 +253,7 @@ export const shellSnapshot = {
           if (event.state === "online") {
             authenticatedPeers.add(event.peer);
             authenticatedDeviceIds.add(event.deviceId);
+            void refreshActiveSyncSpaceState();
           } else {
             authenticatedPeers.delete(event.peer);
             authenticatedDeviceIds.delete(event.deviceId);
