@@ -381,12 +381,12 @@ export const shellSnapshot = {
       }));
     }
   },
-  async renameTrustedDevice(deviceId: string, displayName: string) {
-    await renameTrustedDeviceApi(deviceId, displayName);
+  async renameTrustedDevice(spaceId: string, deviceId: string, displayName: string) {
+    await renameTrustedDeviceApi(spaceId, deviceId, displayName);
     await refreshTrustedDeviceState();
   },
-  async removeTrustedDevice(deviceId: string) {
-    const result = await removeTrustedDeviceApi(deviceId);
+  async removeTrustedDevice(spaceId: string, deviceId: string) {
+    const result = await removeTrustedDeviceApi(spaceId, deviceId);
     await Promise.all([
       refreshTrustedDeviceState(),
       this.refreshSyncSpaces(),

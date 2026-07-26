@@ -449,8 +449,10 @@ pub struct TrustedDeviceRemovalSummary {
 
 pub fn remove_trusted_device(
     app: AppHandle,
+    space_id: String,
     device_id: String,
 ) -> Result<TrustedDeviceRemovalSummary, String> {
+    let space_id = Uuid::parse_str(&space_id).map_err(|_| "同步空间 ID 无效".to_owned())?;
     let device_id = Uuid::parse_str(&device_id).map_err(|_| "可信设备 ID 无效".to_owned())?;
     let path = database_path(&app)?;
     let mut connection =
@@ -459,6 +461,7 @@ pub fn remove_trusted_device(
     let mut rotation = crate::pairing::revoke_device_and_rotate_space_key(
         &mut connection,
         &mut store,
+        space_id,
         device_id,
         now_ms()?,
     )
@@ -468,7 +471,7 @@ pub fn remove_trusted_device(
         _ => format!("无法移除可信设备：{error}"),
     })?;
 
-    disconnect_authenticated_device(&app, device_id, "deviceRevoked");
+    disconnect_authenticated_device(&app, space_id, device_id, "deviceRevoked");
     let delivered_peers = broadcast_space_key_rotation(
         &app,
         rotation.space_id,
@@ -2719,7 +2722,12 @@ fn authenticated_peers_to_displace<'a>(
     peers
 }
 
-fn disconnect_authenticated_device(app: &AppHandle, device_id: Uuid, reason: &'static str) {
+fn disconnect_authenticated_device(
+    app: &AppHandle,
+    space_id: Uuid,
+    device_id: Uuid,
+    reason: &'static str,
+) {
     let runtime = app.state::<PocTransportRuntime>();
     let peers = runtime
         .authenticated_sessions
@@ -2728,7 +2736,8 @@ fn disconnect_authenticated_device(app: &AppHandle, device_id: Uuid, reason: &'s
             sessions
                 .iter()
                 .filter_map(|(peer, session)| {
-                    (session.device_id == device_id).then(|| peer.clone())
+                    (session.space_id == space_id && session.device_id == device_id)
+                        .then(|| peer.clone())
                 })
                 .collect::<Vec<_>>()
         })

@@ -7,7 +7,11 @@ import { defaultAppSettings, validateAppSettings } from "$lib/api/settings";
 import { createAutostartStore } from "$lib/stores/autostart";
 import type { AutostartSnapshot } from "$lib/types/autostart";
 import type { AppSettings } from "$lib/types/settings";
-import { countOnlineDevices, mergeRuntimeDevices } from "$lib/stores/shell-state";
+import {
+  countOnlineDevices,
+  deviceInstanceKey,
+  mergeRuntimeDevices,
+} from "$lib/stores/shell-state";
 import {
   canManageSyncSpace,
   classifyPairingJoinError,
@@ -131,6 +135,19 @@ describe("desktop shell", () => {
     expect(devices[0].trustKind).toBe("trusted");
     expect(devices[1].id).toBe("poc-192.168.1.10:4567");
     expect(countOnlineDevices(devices)).toBe(1);
+  });
+
+  it("keeps the same trusted device distinct across sync spaces", () => {
+    const device = {
+      id: "shared-device",
+      name: "Harmony",
+      state: "offline" as const,
+      trustKind: "trusted" as const,
+      shortFingerprint: "12345678",
+    };
+
+    expect(deviceInstanceKey({ ...device, spaceId: "space-a" })).toBe("space-a:shared-device");
+    expect(deviceInstanceKey({ ...device, spaceId: "space-b" })).toBe("space-b:shared-device");
   });
 
   it("prioritizes the selected pairing address without losing fallbacks", () => {

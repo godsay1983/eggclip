@@ -334,16 +334,24 @@ export async function listTrustedDevices(): Promise<DeviceSummary[]> {
   return devices.map(toTrustedDeviceSummary);
 }
 
-export async function renameTrustedDevice(deviceId: string, displayName: string): Promise<DeviceSummary> {
+export async function renameTrustedDevice(
+  spaceId: string,
+  deviceId: string,
+  displayName: string,
+): Promise<DeviceSummary> {
   const device = await invoke<TrustedDeviceSummaryDto>("rename_trusted_device", {
+    spaceId,
     deviceId,
     displayName,
   });
   return toTrustedDeviceSummary(device);
 }
 
-export async function removeTrustedDevice(deviceId: string): Promise<TrustedDeviceRemovalSummary> {
-  return invoke<TrustedDeviceRemovalSummary>("remove_trusted_device", { deviceId });
+export async function removeTrustedDevice(
+  spaceId: string,
+  deviceId: string,
+): Promise<TrustedDeviceRemovalSummary> {
+  return invoke<TrustedDeviceRemovalSummary>("remove_trusted_device", { spaceId, deviceId });
 }
 
 export async function ensureDefaultSyncSpace(): Promise<SyncSpaceSummary> {

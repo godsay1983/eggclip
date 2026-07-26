@@ -929,12 +929,13 @@ pub fn reset_trusted_device_connection_states(app: &tauri::AppHandle) -> Result<
 
 pub fn rename_trusted_device(
     app: tauri::AppHandle,
+    space_id: String,
     device_id: String,
     display_name: String,
 ) -> Result<TrustedDeviceSummary, String> {
     let path = database_path(&app)?;
     let connection = open_database(path).map_err(|error| format!("无法打开本地数据库：{error}"))?;
-    rename_trusted_device_in_database(&connection, &device_id, &display_name)
+    rename_trusted_device_in_database(&connection, &space_id, &device_id, &display_name)
         .map_err(|error| error.to_string())
 }
 
@@ -969,14 +970,16 @@ pub fn list_trusted_devices_in_database(
 
 pub fn rename_trusted_device_in_database(
     connection: &Connection,
+    space_id: &str,
     device_id: &str,
     display_name: &str,
 ) -> Result<TrustedDeviceSummary, PairingError> {
+    let space_id = Uuid::parse_str(space_id).map_err(|_| PairingError::InvalidSpaceId)?;
     let device_id = Uuid::parse_str(device_id).map_err(|_| PairingError::InvalidInvitation)?;
     let normalized = normalize_device_display_name(display_name)?;
     let repository = DeviceRepository::new(connection);
     let mut record = repository
-        .get_unique_by_device_id(device_id)
+        .get_in_space(space_id, device_id)
         .map_err(|error| PairingError::Database(error.to_string()))?
         .ok_or(PairingError::InvalidInvitation)?;
     if record.device.trust_state != DeviceTrustState::Trusted || record.revoked_at.is_some() {
@@ -993,11 +996,12 @@ pub fn rename_trusted_device_in_database(
 pub(crate) fn revoke_device_and_rotate_space_key<S: SecretBytesStore>(
     connection: &mut Connection,
     secret_store: &mut S,
+    space_id: Uuid,
     device_id: Uuid,
     revoked_at: u64,
 ) -> Result<SpaceKeyRotationMaterial, PairingError> {
     let current_device = DeviceRepository::new(connection)
-        .get_unique_by_device_id(device_id)
+        .get_in_space(space_id, device_id)
         .map_err(|error| PairingError::Database(error.to_string()))?
         .ok_or(PairingError::InvalidInvitation)?;
     if current_device.device.trust_state != DeviceTrustState::Trusted
@@ -2317,6 +2321,7 @@ mod tests {
             revoke_device_and_rotate_space_key(
                 &mut connection,
                 &mut store,
+                space_id,
                 coordinator_device_id,
                 1_700_000_002_000,
             )
@@ -2393,6 +2398,7 @@ mod tests {
             revoke_device_and_rotate_space_key(
                 &mut connection,
                 &mut store,
+                owner_space_id,
                 local_device_id,
                 1_700_000_002_000,
             )
@@ -3135,9 +3141,13 @@ mod tests {
             })
             .expect("trusted device should persist");
 
-        let renamed =
-            rename_trusted_device_in_database(&connection, &device_id.to_string(), "  我的 Mate  ")
-                .expect("trusted device should rename");
+        let renamed = rename_trusted_device_in_database(
+            &connection,
+            &space_id.to_string(),
+            &device_id.to_string(),
+            "  我的 Mate  ",
+        )
+        .expect("trusted device should rename");
         assert_eq!(renamed.display_name, "我的 Mate");
         assert_eq!(renamed.connection_state, "online");
         assert_eq!(
@@ -3148,6 +3158,7 @@ mod tests {
         let rotation = revoke_device_and_rotate_space_key(
             &mut connection,
             &mut store,
+            space_id,
             device_id,
             1_700_000_002_000,
         )
@@ -3172,6 +3183,105 @@ mod tests {
         assert!(list_trusted_devices_in_database(&connection)
             .unwrap()
             .is_empty());
+    }
+
+    #[test]
+    fn scopes_trusted_device_management_when_device_belongs_to_multiple_spaces() {
+        let mut connection = open_in_memory_database().expect("database should open");
+        let mut store = MemorySecretStore::default();
+        let first = create_sync_space(&mut connection, &mut store, "空间一", 1_700_000_000_000)
+            .expect("first space");
+        let second = create_sync_space(&mut connection, &mut store, "空间二", 1_700_000_000_100)
+            .expect("second space");
+        let first_space_id = Uuid::parse_str(&first.space_id).expect("first space id");
+        let second_space_id = Uuid::parse_str(&second.space_id).expect("second space id");
+        let shared_device_id = Uuid::now_v7();
+        let repository = DeviceRepository::new(&connection);
+        for (space_id, display_name) in [
+            (first_space_id, "空间一的 Harmony"),
+            (second_space_id, "空间二的 Harmony"),
+        ] {
+            repository
+                .upsert(&crate::storage::repositories::DeviceRecord {
+                    device: crate::sync::Device {
+                        device_id: shared_device_id,
+                        space_id,
+                        display_name: display_name.to_owned(),
+                        identity_public_key_ref: encode_base64url(&[7u8; 32]),
+                        trust_state: DeviceTrustState::Trusted,
+                        connection_state: DeviceConnectionState::Offline,
+                        last_seen_at: None,
+                    },
+                    name_origin: DisplayNameOrigin::Generated,
+                    route: crate::storage::repositories::TrustedDeviceRoute::default(),
+                    paired_at: Some(1_700_000_000_500),
+                    revoked_at: None,
+                })
+                .expect("shared trusted device");
+        }
+
+        rename_trusted_device_in_database(
+            &connection,
+            &first_space_id.to_string(),
+            &shared_device_id.to_string(),
+            "第一空间设备",
+        )
+        .expect("first space device should rename");
+        assert_eq!(
+            DeviceRepository::new(&connection)
+                .get_in_space(first_space_id, shared_device_id)
+                .unwrap()
+                .unwrap()
+                .device
+                .display_name,
+            "第一空间设备"
+        );
+        assert_eq!(
+            DeviceRepository::new(&connection)
+                .get_in_space(second_space_id, shared_device_id)
+                .unwrap()
+                .unwrap()
+                .device
+                .display_name,
+            "空间二的 Harmony"
+        );
+
+        let rotation = revoke_device_and_rotate_space_key(
+            &mut connection,
+            &mut store,
+            first_space_id,
+            shared_device_id,
+            1_700_000_001_000,
+        )
+        .expect("first space device should revoke");
+        assert_eq!(rotation.space_id, first_space_id);
+        assert_eq!(
+            DeviceRepository::new(&connection)
+                .get_in_space(first_space_id, shared_device_id)
+                .unwrap()
+                .unwrap()
+                .device
+                .trust_state,
+            DeviceTrustState::Revoked
+        );
+        assert_eq!(
+            DeviceRepository::new(&connection)
+                .get_in_space(second_space_id, shared_device_id)
+                .unwrap()
+                .unwrap()
+                .device
+                .trust_state,
+            DeviceTrustState::Trusted
+        );
+        assert_eq!(
+            SpaceRepository::new(&connection)
+                .get(second_space_id)
+                .unwrap()
+                .unwrap()
+                .space
+                .key_version,
+            1
+        );
     }
 
     #[test]

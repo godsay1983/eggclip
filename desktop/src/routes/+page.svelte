@@ -572,8 +572,8 @@
       <div id="trusted-devices" class="settings-anchor">
         <DeviceChips
           devices={$shellSnapshot.devices.filter((device) => device.trustKind !== "poc")}
-          onRename={(deviceId, name) => shellSnapshot.renameTrustedDevice(deviceId, name)}
-          onRemove={(deviceId) => shellSnapshot.removeTrustedDevice(deviceId)}
+          onRename={(spaceId, deviceId, name) => shellSnapshot.renameTrustedDevice(spaceId, deviceId, name)}
+          onRemove={(spaceId, deviceId) => shellSnapshot.removeTrustedDevice(spaceId, deviceId)}
           canRemove={(device) =>
             $shellSnapshot.syncSpace.spaces.some((space) =>
               space.id === device.spaceId && canManageSyncSpace(space.localRole, "remove"))}

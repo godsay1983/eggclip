@@ -246,11 +246,12 @@ pub fn list_trusted_devices(app: AppHandle) -> Result<Value, AppErrorDto> {
 #[tauri::command]
 pub fn rename_trusted_device(
     app: AppHandle,
+    space_id: String,
     device_id: String,
     display_name: String,
 ) -> Result<Value, AppErrorDto> {
     command_result(
-        crate::pairing::rename_trusted_device(app, device_id, display_name),
+        crate::pairing::rename_trusted_device(app, space_id, device_id, display_name),
         AppErrorCode::DeviceWriteFailed,
         false,
         "device.rename",
@@ -258,9 +259,13 @@ pub fn rename_trusted_device(
 }
 
 #[tauri::command]
-pub fn remove_trusted_device(app: AppHandle, device_id: String) -> Result<Value, AppErrorDto> {
+pub fn remove_trusted_device(
+    app: AppHandle,
+    space_id: String,
+    device_id: String,
+) -> Result<Value, AppErrorDto> {
     command_result(
-        crate::transport::remove_trusted_device(app, device_id),
+        crate::transport::remove_trusted_device(app, space_id, device_id),
         AppErrorCode::DeviceWriteFailed,
         false,
         "device.remove",

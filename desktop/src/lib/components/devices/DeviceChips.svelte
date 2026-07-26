@@ -1,11 +1,12 @@
 <script lang="ts">
   import StatusDot from "$lib/components/common/StatusDot.svelte";
   import { effectiveLocale, formatDateTime, text } from "$lib/i18n";
+  import { deviceInstanceKey } from "$lib/stores/shell-state";
   import type { DeviceSummary } from "$lib/types/shell";
 
   export let devices: DeviceSummary[] = [];
-  export let onRename: (deviceId: string, name: string) => Promise<void> | void = () => {};
-  export let onRemove: (deviceId: string) => Promise<unknown> | unknown = () => {};
+  export let onRename: (spaceId: string, deviceId: string, name: string) => Promise<void> | void = () => {};
+  export let onRemove: (spaceId: string, deviceId: string) => Promise<unknown> | unknown = () => {};
   export let canRemove: (device: DeviceSummary) => boolean = () => true;
 
   let editingDeviceId = "";
@@ -15,10 +16,11 @@
 
   async function saveName(device: DeviceSummary): Promise<void> {
     const normalized = editingName.trim();
-    if (normalized.length === 0 || normalized.length > 32) return;
-    busyDeviceId = device.id;
+    if (!device.spaceId || normalized.length === 0 || normalized.length > 32) return;
+    const instanceKey = deviceInstanceKey(device);
+    busyDeviceId = instanceKey;
     try {
-      await onRename(device.id, normalized);
+      await onRename(device.spaceId, device.id, normalized);
       editingDeviceId = "";
     } finally {
       busyDeviceId = "";
@@ -26,9 +28,11 @@
   }
 
   async function removeDevice(device: DeviceSummary): Promise<void> {
-    busyDeviceId = device.id;
+    if (!device.spaceId) return;
+    const instanceKey = deviceInstanceKey(device);
+    busyDeviceId = instanceKey;
     try {
-      await onRemove(device.id);
+      await onRemove(device.spaceId, device.id);
       pendingRemovalDeviceId = "";
     } finally {
       busyDeviceId = "";
@@ -105,7 +109,8 @@
         </div>
       </div>
     {:else}
-      {#each devices as device (device.id)}
+      {#each devices as device (deviceInstanceKey(device))}
+        {@const instanceKey = deviceInstanceKey(device)}
         <article
           class:online={device.state === "online"}
           class:connecting={device.state === "connecting"}
@@ -142,17 +147,17 @@
           <p class="device-note">{deviceNote(device)}</p>
           {#if device.trustKind === "trusted"}
             <div class="device-management-actions">
-              {#if editingDeviceId === device.id}
+              {#if editingDeviceId === instanceKey}
                 <input
                   aria-label={text($effectiveLocale, "device.nameLabel")}
                   maxlength="32"
                   bind:value={editingName}
-                  disabled={busyDeviceId === device.id}
+                  disabled={busyDeviceId === instanceKey}
                 />
                 <button
                   class="text-button"
                   type="button"
-                  disabled={busyDeviceId === device.id || editingName.trim().length === 0}
+                  disabled={busyDeviceId === instanceKey || editingName.trim().length === 0}
                   on:click={() => saveName(device)}
                 >{text($effectiveLocale, "common.save")}</button>
                 <button class="text-button" type="button" on:click={() => (editingDeviceId = "")}>{text($effectiveLocale, "common.cancel")}</button>
@@ -160,9 +165,9 @@
                 <button
                   class="text-button"
                   type="button"
-                  disabled={busyDeviceId === device.id}
+                  disabled={busyDeviceId === instanceKey}
                   on:click={() => {
-                    editingDeviceId = device.id;
+                    editingDeviceId = instanceKey;
                     editingName = deviceName(device);
                   }}
                 >{text($effectiveLocale, "device.rename")}</button>
@@ -170,13 +175,13 @@
                   <button
                     class="text-button danger-action"
                     type="button"
-                    disabled={busyDeviceId === device.id}
-                    on:click={() => (pendingRemovalDeviceId = device.id)}
-                  >{text($effectiveLocale, busyDeviceId === device.id ? "common.loading" : "device.remove")}</button>
+                    disabled={busyDeviceId === instanceKey}
+                    on:click={() => (pendingRemovalDeviceId = instanceKey)}
+                  >{text($effectiveLocale, busyDeviceId === instanceKey ? "common.loading" : "device.remove")}</button>
                 {/if}
               {/if}
             </div>
-            {#if pendingRemovalDeviceId === device.id}
+            {#if pendingRemovalDeviceId === instanceKey}
               <div class="device-removal-confirmation" role="alert" aria-live="polite">
                 <strong>{text($effectiveLocale, "device.removeQuestion", { name: deviceName(device) })}</strong>
                 <p>{text($effectiveLocale, "device.removeHint")}</p>
@@ -184,13 +189,13 @@
                   <button
                     class="compact-danger-action"
                     type="button"
-                    disabled={busyDeviceId === device.id}
+                    disabled={busyDeviceId === instanceKey}
                     on:click={() => removeDevice(device)}
-                  >{text($effectiveLocale, busyDeviceId === device.id ? "device.removing" : "device.confirmRemove")}</button>
+                  >{text($effectiveLocale, busyDeviceId === instanceKey ? "device.removing" : "device.confirmRemove")}</button>
                   <button
                     class="text-button"
                     type="button"
-                    disabled={busyDeviceId === device.id}
+                    disabled={busyDeviceId === instanceKey}
                     on:click={() => (pendingRemovalDeviceId = "")}
                   >{text($effectiveLocale, "common.cancel")}</button>
                 </div>

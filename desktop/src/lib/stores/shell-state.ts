@@ -1,5 +1,11 @@
 import type { DeviceSummary } from "$lib/types/shell";
 
+export function deviceInstanceKey(device: DeviceSummary): string {
+  return device.spaceId
+    ? `${device.spaceId}:${device.id}`
+    : `${device.trustKind}:${device.id}`;
+}
+
 export function mergeRuntimeDevices(
   trustedDevices: DeviceSummary[],
   pocPeerEndpoints: string[],
