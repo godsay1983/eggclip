@@ -1,0 +1,79 @@
+# syntax=docker/dockerfile:1.7
+
+FROM ubuntu:22.04 AS builder
+
+ARG DEBIAN_FRONTEND=noninteractive
+ARG NODE_VERSION=22.14.0
+ARG RUST_VERSION=1.93.1
+
+ENV APPIMAGE_EXTRACT_AND_RUN=1 \
+    CI=1 \
+    PATH=/root/.cargo/bin:/usr/local/bin:${PATH}
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        build-essential \
+        ca-certificates \
+        curl \
+        desktop-file-utils \
+        fakeroot \
+        file \
+        libayatana-appindicator3-dev \
+        libfuse2 \
+        librsvg2-dev \
+        libssl-dev \
+        libwebkit2gtk-4.1-dev \
+        libxdo-dev \
+        patchelf \
+        pkg-config \
+        wget \
+        xz-utils \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN curl --fail --location --silent --show-error \
+        "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz" \
+        --output /tmp/node.tar.xz \
+    && tar --extract --xz --file /tmp/node.tar.xz --directory /usr/local --strip-components=1 \
+    && rm /tmp/node.tar.xz \
+    && corepack enable \
+    && corepack prepare pnpm@11.3.0 --activate
+
+RUN curl --proto '=https' --tlsv1.2 --fail --silent --show-error \
+        https://sh.rustup.rs \
+        --output /tmp/rustup-init.sh \
+    && sh /tmp/rustup-init.sh -y --profile minimal --default-toolchain "${RUST_VERSION}" \
+    && rm /tmp/rustup-init.sh \
+    && rustup component add rustfmt --toolchain "${RUST_VERSION}"
+
+WORKDIR /workspace
+
+COPY desktop/package.json desktop/pnpm-lock.yaml desktop/pnpm-workspace.yaml ./desktop/
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
+    cd desktop \
+    && pnpm install --frozen-lockfile
+
+COPY LICENSE ./LICENSE
+COPY protocol ./protocol
+COPY desktop ./desktop
+
+RUN cd desktop \
+    && pnpm check \
+    && pnpm test \
+    && pnpm build
+
+RUN --mount=type=cache,target=/root/.cargo/registry \
+    --mount=type=cache,target=/root/.cargo/git \
+    --mount=type=cache,target=/workspace/desktop/src-tauri/target \
+    cd desktop/src-tauri \
+    && cargo fmt -- --check \
+    && cargo test --locked
+
+RUN --mount=type=cache,target=/root/.cargo/registry \
+    --mount=type=cache,target=/root/.cargo/git \
+    cd desktop \
+    && CI=true pnpm tauri build --bundles deb,appimage
+
+FROM scratch AS artifacts
+
+COPY --from=builder /workspace/desktop/src-tauri/target/release/bundle/deb/*.deb /
+COPY --from=builder /workspace/desktop/src-tauri/target/release/bundle/appimage/*.AppImage /

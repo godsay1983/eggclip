@@ -81,3 +81,22 @@ pnpm release:bundle
 该命令先执行完整检查和统一版本门禁，再生成仅面向 Windows 的当前用户 NSIS 安装器，并检查发布目录是否混入调试产物。未配置受信任代码签名证书时只可用于内部验收；正式发布、覆盖升级、卸载和回滚步骤见根目录 `docs/RELEASE.md`。
 
 完整计划见根目录 `DESKTOP_DEVELOPMENT_TODO.md`，架构决策见 `docs/EggClip最佳实现方案.md`。
+
+## Ubuntu 22.04 Linux 内部验收包
+
+Linux 包使用 Ubuntu 22.04 Docker 容器固定构建基线，不修改
+`tauri.conf.json` 中面向 Windows 的默认 NSIS 目标。在 Windows 主机安装并启动
+Docker Desktop 后运行：
+
+```powershell
+cd D:\Develop\eggclip\desktop
+pnpm release:bundle:linux:docker
+```
+
+命令会在容器内完成前端检查、单元测试、Rust 格式检查和测试，再为
+`linux/amd64` 生成 `.deb` 与 `.AppImage`。产物位于
+`desktop/src-tauri/target/docker-linux/<版本号>/`。
+
+该包目前用于 Ubuntu 22.04 和 Deepin 25 内部验收，不改变 EggClip v1
+只正式承诺 Windows 桌面端的产品边界。发布前仍需在目标 Linux 桌面真机检查
+安装/卸载、托盘、Secret Service、开机启动、剪贴板监听和双向同步。
