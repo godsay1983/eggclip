@@ -12,6 +12,11 @@ pub(super) struct Snapshot {
     relay: bool,
     enabled: bool,
 }
+impl Snapshot {
+    pub(super) fn binding(&self) -> &str {
+        &self.binding
+    }
+}
 static CURRENT: Mutex<Option<Snapshot>> = Mutex::new(None);
 static QUEUE: OnceLock<mpsc::SyncSender<(Snapshot, ClipboardText)>> = OnceLock::new();
 

@@ -206,6 +206,134 @@ async fn no_ack_or_cursor_advance_on_missing_event_and_wrong_identity() {
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn durable_partial_pages_cannot_promote_backlog_to_live_and_duplicates_are_not_candidates() {
+    use crate::sync::relay_realtime::Realtime;
+    let ca = db();
+    let cb = db();
+    let sa = SqliteJournal {
+        db: &ca,
+        namespace: A,
+    };
+    let sb = SqliteJournal {
+        db: &cb,
+        namespace: B,
+    };
+    let net = Network::new();
+    let ia = Ed25519Identity::from_seed([11; 32]);
+    let ib = Ed25519Identity::from_seed([12; 32]);
+    let a = RelayTransfer {
+        store: &sa,
+        transport: &net,
+        space_id: SPACE,
+        key_version: 1,
+        device_id: A,
+        root: &[7; 32],
+        identity: &ia,
+    };
+    let b = RelayTransfer {
+        store: &sb,
+        transport: &net,
+        space_id: SPACE,
+        key_version: 1,
+        device_id: B,
+        root: &[7; 32],
+        identity: &ib,
+    };
+    for seq in 1..=9 {
+        a.enqueue(&event(seq, &ia), NOW).unwrap();
+        a.upload_one(NOW).await.unwrap();
+    }
+    let cursors = || {
+        let mut values = std::collections::BTreeMap::<String, u64>::new();
+        for seen in journal::load(&sb).unwrap().1.seen {
+            let v = values.entry(seen.device_id).or_default();
+            *v = (*v).max(seen.seq);
+        }
+        values
+    };
+    let mut realtime = Realtime::default();
+    let pass = realtime.begin("scope".into(), 0, NOW, Some(1), cursors());
+    let page = b
+        .receive_page_events(A, ia.public_key(), 0, NOW, 0)
+        .await
+        .unwrap();
+    assert_eq!(page.events.len(), 8);
+    assert!(!page.complete);
+    assert_eq!(
+        realtime.finish(
+            &pass,
+            &page
+                .events
+                .iter()
+                .map(|v| v.header.clone())
+                .collect::<Vec<_>>(),
+            page.complete,
+            1,
+            NOW + 1,
+            Some(1)
+        ),
+        None
+    );
+    assert!(journal::load(&sb).unwrap().1.history.is_empty());
+    let pass = realtime.begin("scope".into(), 1000, NOW + 1000, Some(1), cursors());
+    let page = b
+        .receive_page_events(A, ia.public_key(), 0, NOW + 1000, 0)
+        .await
+        .unwrap();
+    assert_eq!(page.events.len(), 1);
+    assert!(page.complete);
+    assert_eq!(
+        realtime.finish(
+            &pass,
+            &page
+                .events
+                .iter()
+                .map(|v| v.header.clone())
+                .collect::<Vec<_>>(),
+            page.complete,
+            1001,
+            NOW + 1001,
+            Some(1)
+        ),
+        None
+    );
+    let mut header = event(10, &ia).header;
+    header.created_at = NOW + 1500;
+    header.expires_at = header.created_at + objects::TTL;
+    let live = objects::seal_event(header, "synthetic live", 0, &[7; 32], &ia).unwrap();
+    a.enqueue(&live, NOW + 1500).unwrap();
+    a.upload_one(NOW + 1500).await.unwrap();
+    let pass = realtime.begin("scope".into(), 2000, NOW + 2000, Some(1), cursors());
+    let page = b
+        .receive_page_events(A, ia.public_key(), 0, NOW + 2000, 0)
+        .await
+        .unwrap();
+    assert_eq!(page.events.len(), 1);
+    assert!(page.complete);
+    assert_eq!(
+        realtime.finish(
+            &pass,
+            &page
+                .events
+                .iter()
+                .map(|v| v.header.clone())
+                .collect::<Vec<_>>(),
+            page.complete,
+            2001,
+            NOW + 2001,
+            Some(1)
+        ),
+        Some(0)
+    );
+    let duplicate = b
+        .receive_page_events(A, ia.public_key(), 0, NOW + 2001, 0)
+        .await
+        .unwrap();
+    assert!(duplicate.events.is_empty());
+    assert!(duplicate.complete);
+}
 #[tokio::test]
 async fn offline_local_queue_does_not_call_network_and_duplicate_origin_is_rejected() {
     let c = db();

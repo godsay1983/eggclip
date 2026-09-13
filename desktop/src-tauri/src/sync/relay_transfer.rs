@@ -17,6 +17,11 @@ pub struct Download {
     pub wire: String,
     pub etag: String,
 }
+pub struct ReceivedPage {
+    // Only authenticated, newly committed events. Partial pages are not a live baseline.
+    pub events: Vec<SealedObject>,
+    pub complete: bool,
+}
 pub trait ObjectTransport {
     fn get(&self, path: &str) -> impl std::future::Future<Output = Result<Option<Download>>>;
     fn put(
@@ -298,6 +303,18 @@ impl<S: JournalStore, T: ObjectTransport> RelayTransfer<'_, S, T> {
         now: u64,
         history_limit: usize,
     ) -> Result<usize> {
+        self.receive_page_events(device, identity, page, now, history_limit)
+            .await
+            .map(|v| v.events.len())
+    }
+    pub async fn receive_page_events(
+        &self,
+        device: &str,
+        identity: [u8; 32],
+        page: u64,
+        now: u64,
+        history_limit: usize,
+    ) -> Result<ReceivedPage> {
         if device == self.device_id || history_limit > 100 {
             return Err("invalid");
         }
@@ -305,13 +322,16 @@ impl<S: JournalStore, T: ObjectTransport> RelayTransfer<'_, S, T> {
         let mut h = self.header("index", &page.to_string(), 1, now);
         h.device_id = device.into();
         let Some(remote) = self.transport.get(&h.path()?).await? else {
-            return Ok(0);
+            return Ok(ReceivedPage {
+                events: vec![],
+                complete: true,
+            });
         };
         let (index, data) = objects::open_index(&remote.wire, &c, self.root, now)?;
         let state = journal::load(self.store)?.1;
         let path = h.path()?;
         objects::next_checkpoint(&index, state.checkpoints.iter().find(|v| v.path == path))?;
-        let mut received = 0;
+        let mut received = Vec::new();
         for entry in &data.entries {
             if entry.expires_at <= now {
                 continue;
@@ -327,8 +347,11 @@ impl<S: JournalStore, T: ObjectTransport> RelayTransfer<'_, S, T> {
                 }
                 continue;
             }
-            if received == 8 {
-                return Ok(received);
+            if received.len() == 8 {
+                return Ok(ReceivedPage {
+                    events: received,
+                    complete: false,
+                });
             }
             let mut e = self.header("event", &entry.event_id, entry.seq, entry.created_at);
             e.device_id = device.into();
@@ -342,17 +365,23 @@ impl<S: JournalStore, T: ObjectTransport> RelayTransfer<'_, S, T> {
             if event.header != e {
                 return Err("target");
             }
-            journal::update(self.store, |s| {
-                if journal::remember(s, &event)? {
+            let accepted = journal::update(self.store, |s| {
+                let accepted = journal::remember(s, &event)?;
+                if accepted {
                     journal::record_received(s, &content.wire, history_limit)?;
                 }
-                Ok(())
+                Ok(accepted)
             })?;
-            received += 1;
+            if accepted {
+                received.push(event);
+            }
         }
         journal::update(self.store, |s| journal::checkpoint(s, &index))?;
         self.prepare_ack(device, now).await?;
-        Ok(received)
+        Ok(ReceivedPage {
+            events: received,
+            complete: true,
+        })
     }
     async fn prepare_ack(&self, device: &str, now: u64) -> Result<()> {
         let h = self.header("ack", device, 1, now);

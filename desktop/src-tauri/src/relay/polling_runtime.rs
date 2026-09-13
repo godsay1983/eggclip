@@ -78,11 +78,13 @@ pub fn start(app: AppHandle) {
                 Ok(Ok(value)) => value,
                 _ => {
                     // Fail closed on a settings read error; do not reset saved data.
+                    super::realtime_runtime::reset();
                     tokio::time::sleep(Duration::from_secs(5)).await;
                     continue;
                 }
             };
             if current != previous_scope {
+                super::realtime_runtime::reset();
                 let _ = app.emit("s3-relay-updated", "stale");
                 previous_scope = current.clone();
                 previous_view.clear();

@@ -1,7 +1,7 @@
 import type { SupportedLocale } from './types';
 const labels={
   title:['S3 文本收发','S3 text transfer'],
-  notice:['启用并加入 S3 后，普通复制自动上传，隐藏到托盘后继续收发。接收后点击复制；关闭 S3 恢复局域网自动发送。','Once S3 is enabled and joined, local copies upload automatically, including in the tray. Click Copy for received items; disable S3 to restore automatic LAN sending.'],
+  notice:['普通复制自动上传，托盘中继续收发。Windows 在线新消息按“自动写入”设置更新剪贴板；启动或断网补回的旧消息只显示在记录中。鸿蒙接收后仍需点击复制。','Local copies upload automatically, including in the tray. On Windows, live messages follow the Auto-write setting; startup and recovery history never replaces the clipboard. Harmony still requires tapping Copy.'],
   send:['发送本机剪贴板到 S3','Send local clipboard to S3'],sync:['同步 / 重试','Sync / Retry'],refresh:['刷新配置与记录','Refresh settings and records'],copy:['复制','Copy'],
   pending:['待上传','Pending uploads'],received:['收发记录','Transfer records'],empty:['暂无 S3 收发记录','No S3 transfer records'],busy:['处理中…','Working…'],
   localSent:['本机发送','Sent from this device'],remoteReceived:['远端接收','Received from another device'],

@@ -258,6 +258,51 @@ pub fn write_remote_clipboard_text(app: &AppHandle, item: &ClipboardText) -> Res
     write_suppressed_clipboard_item(app, item)
 }
 
+pub(crate) fn observed_sequence() -> Option<u64> {
+    clipboard_sequence()
+}
+
+/// Compare and write under the OS clipboard lock, not a check-then-arboard-write race.
+#[cfg(target_os = "windows")]
+pub(crate) fn write_remote_if_unchanged(
+    app: &AppHandle,
+    item: &ClipboardText,
+    expected: Option<u64>,
+) -> Result<Option<u64>, &'static str> {
+    let Some(expected) = expected else {
+        return Ok(None);
+    };
+    let runtime = app.state::<ClipboardRuntime>();
+    let mut suppression = runtime.suppression.lock().map_err(|_| "clipboard")?;
+    let window = app.get_webview_window("main").ok_or("clipboard")?;
+    let hwnd = window.hwnd().map_err(|_| "clipboard")?;
+    let guard = clipboard_win::Clipboard::new_for(hwnd.0 as _).map_err(|_| "clipboard")?;
+    if clipboard_sequence() != Some(expected) {
+        return Ok(None);
+    }
+    let cloud =
+        clipboard_win::raw::register_format("CanUploadToCloudClipboard").ok_or("clipboard")?;
+    clipboard_win::raw::empty().map_err(|_| "clipboard")?;
+    // Set privacy metadata before exposing text, with no intermediate clipboard unlock.
+    clipboard_win::raw::set_without_clear(cloud.get(), &0u32.to_le_bytes())
+        .map_err(|_| "clipboard")?;
+    clipboard_win::raw::set_string_with(item.as_str(), clipboard_win::options::NoClear)
+        .map_err(|_| "clipboard")?;
+    let written = clipboard_sequence();
+    suppression.remember_remote_write(item, written);
+    drop(guard);
+    Ok(written)
+}
+// Unsupported platforms fail closed until an atomic sequence/write adapter is verified.
+#[cfg(not(target_os = "windows"))]
+pub(crate) fn write_remote_if_unchanged(
+    _app: &AppHandle,
+    _item: &ClipboardText,
+    _expected: Option<u64>,
+) -> Result<Option<u64>, &'static str> {
+    Ok(None)
+}
+
 fn write_suppressed_clipboard_item(app: &AppHandle, item: &ClipboardText) -> Result<(), String> {
     let runtime = app.state::<ClipboardRuntime>();
     let mut suppression = runtime
@@ -276,7 +321,7 @@ fn set_eggclip_clipboard_text(
     clipboard: &mut arboard::Clipboard,
     item: &ClipboardText,
 ) -> Result<(), String> {
-    // EggClip is LAN-only. Keep the item in local Windows clipboard history, but
+    // Keep the item in local Windows clipboard history, but
     // explicitly prevent Windows Cloud Clipboard from uploading this app write.
     clipboard
         .set()

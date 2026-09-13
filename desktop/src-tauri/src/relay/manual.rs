@@ -135,7 +135,11 @@ pub async fn act(app: AppHandle, action: String) -> JoinResult<ManualView> {
             .enable_all()
             .build()
             .map_err(|_| "network")?;
-        runtime.block_on(run(&app, &action))
+        let result = runtime.block_on(run(&app, &action));
+        if action == "sync" && result.is_err() {
+            super::realtime_runtime::reset();
+        }
+        result
     })
     .await
     .map_err(|_| "storage")?
@@ -328,6 +332,7 @@ async fn sync(
         root: &context.root,
         identity: &context.identity,
     };
+    let mut receiving = super::realtime_runtime::Session::begin(db, context, policy)?;
     let result = tokio::time::timeout(std::time::Duration::from_secs(45), async {
         for _ in 0..8 {
             if !transfer.upload_one(now()?).await? {
@@ -372,7 +377,7 @@ async fn sync(
                 pages.sort_unstable_by(|a, b| b.cmp(a));
                 for page in pages {
                     match transfer
-                        .receive_page(
+                        .receive_page_events(
                             &peer.device_id,
                             fixed::<32>(&peer.identity)?,
                             page,
@@ -385,7 +390,8 @@ async fn sync(
                         )
                         .await
                     {
-                        Ok(_) | Err("expired") => {}
+                        Ok(page) => receiving.observe(page)?,
+                        Err("expired") => {}
                         Err(e) => return Err(e),
                     }
                 }
@@ -403,6 +409,8 @@ async fn sync(
     })
     .await
     .unwrap_or(Err("network"));
+    let applied = receiving.finish(app, db, context, policy, result.is_ok());
+    let result = result.and(applied);
     if result == Err("stale") {
         return Err("stale");
     }
