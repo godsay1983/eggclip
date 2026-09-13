@@ -50,6 +50,8 @@ export class LocalClipboardPersistenceService {
   }
 
   async persist(input: PersistLocalClipboardInput): Promise<PersistLocalClipboardResult> {
+    // Invitations are capabilities, never normal history or outbound clipboard events.
+    if (input.text.includes('eggclip-s3://join/')) throw new Error('Private invitation is not clipboard content');
     const store = await Database.getStore(this.context);
     const originDeviceId = input.originDeviceId ??
       await this.identity.getOrCreateDeviceIdWithStore(store, input.nowMs);

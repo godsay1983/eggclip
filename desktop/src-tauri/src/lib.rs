@@ -54,6 +54,7 @@ pub fn run() {
         .manage(transport::PocTransportRuntime::default())
         .manage(pairing::PairingJoinRuntime::default())
         .manage(pairing::PairingInvitationClipboardRuntime::default())
+        .manage(relay::enrollment_runtime::EnrollmentRuntime::default())
         .setup(|app| {
             pairing::reset_trusted_device_connection_states(app.handle())
                 .map_err(std::io::Error::other)?;
@@ -102,6 +103,7 @@ pub fn run() {
             commands::load_local_device_identity,
             commands::load_app_settings,
             commands::load_s3_settings,
+            commands::s3_enrollment_action,
             commands::save_s3_settings,
             commands::disable_s3_settings,
             commands::test_s3_settings,

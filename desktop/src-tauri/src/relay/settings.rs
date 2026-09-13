@@ -14,7 +14,7 @@ use tauri::AppHandle;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-static SETTINGS_LOCK: Mutex<()> = Mutex::new(());
+pub(super) static SETTINGS_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -207,7 +207,7 @@ fn disable(
     Ok(view(record, vault))
 }
 
-fn database(app: &AppHandle) -> Result<rusqlite::Connection, &'static str> {
+pub(super) fn database(app: &AppHandle) -> Result<rusqlite::Connection, &'static str> {
     crate::storage::open_database(&crate::settings::database_path(app).map_err(|_| "storage")?)
         .map_err(|_| "storage")
 }

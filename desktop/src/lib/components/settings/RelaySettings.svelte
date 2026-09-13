@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { effectiveLocale, text } from '$lib/i18n';
   import { createRelayStore } from '$lib/stores/relay';
+  import RelayEnrollment from './RelayEnrollment.svelte';
   const store = createRelayStore();
   let endpoint = '', region = '', bucket = '', prefix = 'eggclip/';
   let pathStyle = true, enabled = false, accessKey = '', secretKey = '';
@@ -52,6 +53,7 @@
   {#if $store.busy}<p role="status" class="metadata">{text($effectiveLocale, 'common.loading')}</p>
   {:else if $store.status !== 'idle'}<p role="status" class="metadata">{text($effectiveLocale, `relay.${$store.status}`)}</p>{/if}
   {#if $store.view === null || $store.status === 'stale'}<button type="button" disabled={$store.busy} on:click={() => store.load()}>{text($effectiveLocale, 'common.refresh')}</button>{/if}
+  <RelayEnrollment allowCreate={!dirty && !$store.busy && ($store.view?.credentialsConfigured ?? false)} changed={() => { void store.load(); }} />
 </details>
 
 <style>

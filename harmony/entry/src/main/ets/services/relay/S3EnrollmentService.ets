@@ -109,6 +109,7 @@ export class S3OwnerEnrollment {
 }
 
 export class S3JoiningEnrollment {
+  expiresAt(): number { return this.invite.expiresAt; }
   private importer: S3JoinedImportService | null = null;
   private importTicket: S3ImportTicket | null = null;
   private invite: JoinInvitation;

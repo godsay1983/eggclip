@@ -37,6 +37,9 @@ pub struct OwnerEnrollment {
     generation: u32,
 }
 impl OwnerEnrollment {
+    pub fn expires_at(&self) -> u64 {
+        self.invitation.expires_at
+    }
     pub fn start(
         grant: JoinGrant,
         space_id: String,
@@ -136,10 +139,27 @@ impl OwnerEnrollment {
         ledger: &impl JoinLedger,
         clock: impl Fn() -> u64,
     ) -> JoinResult<()> {
+        let response = self.prepare_delivery(
+            request,
+            confirmed_binding,
+            current_generation,
+            ledger,
+            &clock,
+        )?;
+        self.deliver(&response, clock).await
+    }
+    pub fn prepare_delivery(
+        &self,
+        request: &JoinRequest,
+        confirmed_binding: &str,
+        current_generation: u32,
+        ledger: &impl JoinLedger,
+        clock: impl Fn() -> u64,
+    ) -> JoinResult<JoinResponse> {
         if current_generation != self.generation {
             return Err("stale");
         }
-        let response = bootstrap_ledger::approve(
+        bootstrap_ledger::approve(
             ledger,
             &self.invitation,
             request,
@@ -157,7 +177,13 @@ impl OwnerEnrollment {
                     clock(),
                 )
             },
-        )?;
+        )
+    }
+    pub async fn deliver(
+        &self,
+        response: &JoinResponse,
+        clock: impl Fn() -> u64,
+    ) -> JoinResult<()> {
         self.invitation.validate(clock())?;
         let wire = serde_json::to_vec(&response).map_err(|_| "invalid")?;
         // Same persisted bytes on ambiguous upload retry; no new nonce and no second authorization.
@@ -171,6 +197,9 @@ impl OwnerEnrollment {
             .map_err(error_code)?;
         self.invitation.validate(clock())?;
         Ok(())
+    }
+    pub fn cancel_local(&self, ledger: &impl JoinLedger) -> JoinResult<()> {
+        bootstrap_ledger::cancel(ledger, &self.invitation.invitation_id)
     }
     pub async fn cancel(&self, ledger: &impl JoinLedger) -> JoinResult<()> {
         bootstrap_ledger::cancel(ledger, &self.invitation.invitation_id)?;
@@ -204,6 +233,26 @@ pub struct JoiningEnrollment {
     import_ticket: Option<super::joined::ImportTicket>,
 }
 impl JoiningEnrollment {
+    pub fn expires_at(&self) -> u64 {
+        self.invitation.expires_at
+    }
+    pub fn import_received(
+        &self,
+        metadata: &impl crate::storage::relay_settings::RelayMetadata,
+        vault: &mut impl crate::secret_store::SecretBytesStore,
+        grant: &JoinGrant,
+        clock: impl Fn() -> u64,
+    ) -> JoinResult<super::joined::ImportOutcome> {
+        super::joined::import_grant(
+            metadata,
+            vault,
+            self.import_ticket.as_ref().ok_or("invalid")?,
+            &self.invitation,
+            &self.request,
+            grant,
+            clock,
+        )
+    }
     pub fn from_string(
         value: &str,
         device_id: String,

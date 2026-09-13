@@ -332,3 +332,33 @@ describe('actual ArkTS durable joined-space import', () => {
     expect(JSON.parse(f.raw()!).credentialRef).not.toBe(ref);
   });
 });
+
+type JoinSnapshot = { phase: string; code: string; expiresAt: number; error: string };
+type JoinSession = { expiresAt(): number; confirmationCode(): Promise<string>; submit(): Promise<void>; pollAndImport(): Promise<string | null> };
+type JoinController = { run(action: string, input?: string): Promise<JoinSnapshot>; dispose(): void };
+const { S3JoinController } = load<{ S3JoinController: new (factory: (value: string) => Promise<JoinSession>, clock: () => number) => JoinController }>('../harmony/entry/src/main/ets/services/relay/S3JoinController.ets');
+describe('actual Harmony join controller', () => {
+  it('requires an explicit request, handles ambiguous retry and finishes only after import', async () => {
+    let sent = 0, poll = 0, ready = false, time = 1;
+    const controller = new S3JoinController(async () => ({ expiresAt: () => 100, confirmationCode: async () => '123456',
+      submit: async () => { sent++; throw new Error('conflict'); }, pollAndImport: async () => { poll++; return ready ? 'imported' : null; } }), () => time);
+    expect(await controller.run('join','private')).toMatchObject({ phase: 'review', code: '123456' });
+    await controller.run('poll'); expect(sent + poll).toBe(0);
+    expect(await controller.run('confirm')).toMatchObject({ phase: 'receiving' });
+    expect(await controller.run('poll')).toMatchObject({ phase: 'receiving' });
+    ready = true; expect(await controller.run('poll')).toMatchObject({ phase: 'joined' });
+    time = 200; expect(await controller.run('poll')).toMatchObject({ phase: 'joined', error: '' });
+    expect(await controller.run('cancel')).toMatchObject({ phase: '', code: '' });
+  });
+  it('drops late callbacks after disposal, rejects expiry and masks unexpected exceptions', async () => {
+    let release!: () => void;
+    const session: JoinSession = { expiresAt: () => 100, confirmationCode: async () => '123456', submit: async () => {}, pollAndImport: async () => null };
+    const controller = new S3JoinController(async () => { await new Promise<void>(r => { release = r; }); return session; }, () => 1);
+    const pending = controller.run('join', 'private'); controller.dispose(); release();
+    expect(await pending).toMatchObject({ phase: '', code: '' });
+    const expired = new S3JoinController(async () => session, () => 200);
+    await expired.run('join'); expect(await expired.run('confirm')).toMatchObject({ error: 'expired', phase: 'review' });
+    const broken = new S3JoinController(async () => { throw new Error('secret URL'); }, () => 1);
+    expect(await broken.run('join')).toMatchObject({ error: 'network', phase: '' });
+  });
+});

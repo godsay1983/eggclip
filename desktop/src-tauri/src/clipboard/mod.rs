@@ -207,6 +207,9 @@ pub fn read_clipboard_text() -> Result<ClipboardReadResult, String> {
     let text = clipboard
         .get_text()
         .map_err(|error| format!("无法读取系统剪贴板文本：{error}"))?;
+    if contains_private_s3_invitation(&text) {
+        return Err("请在 S3 加入入口导入邀请，不要作为剪贴板内容同步".into());
+    }
     Ok(ClipboardReadResult::from_parse_result(
         ClipboardText::parse(text),
     ))
@@ -222,6 +225,27 @@ pub fn write_clipboard_text(text: String) -> Result<(), String> {
 pub fn write_suppressed_clipboard_text(app: &AppHandle, text: String) -> Result<(), String> {
     let item = ClipboardText::parse(text).map_err(|error| error.to_string())?;
     write_suppressed_clipboard_item(app, &item)
+}
+
+// Invitation export must opt out of both Windows history and cloud clipboard.
+#[cfg(target_os = "windows")]
+pub fn write_private_invitation(app: &AppHandle, text: String) -> Result<(), String> {
+    let item = ClipboardText::parse(text).map_err(|_| "clipboard")?;
+    let runtime = app.state::<ClipboardRuntime>();
+    let mut suppression = runtime.suppression.lock().map_err(|_| "clipboard")?;
+    let mut clipboard = arboard::Clipboard::new().map_err(|_| "clipboard")?;
+    clipboard
+        .set()
+        .exclude_from_history()
+        .exclude_from_cloud()
+        .text(item.as_str().to_owned())
+        .map_err(|_| "clipboard")?;
+    suppression.remember_remote_write(&item, clipboard_sequence());
+    Ok(())
+}
+#[cfg(not(target_os = "windows"))]
+pub fn write_private_invitation(_app: &AppHandle, _text: String) -> Result<(), String> {
+    Err("unsupported".into())
 }
 
 pub fn write_remote_clipboard_text(app: &AppHandle, item: &ClipboardText) -> Result<(), String> {
@@ -390,6 +414,9 @@ pub fn start_clipboard_monitor(app: AppHandle) {
                     Ok(text) => text,
                     Err(_) => continue,
                 };
+                if contains_private_s3_invitation(&text) {
+                    continue;
+                }
                 let item = match ClipboardText::parse(text) {
                     Ok(item) => item,
                     Err(_) => continue,
@@ -453,9 +480,14 @@ fn read_clipboard_text_for_monitor() -> Result<MonitoredClipboardText, String> {
     let item = ClipboardText::parse(text).map_err(|error| error.to_string())?;
 
     Ok(MonitoredClipboardText {
+        sync_allowed: !contains_private_s3_invitation(item.as_str())
+            && clipboard_markers_allow_sync(exclude_from_monitoring, can_upload_to_cloud),
         item,
-        sync_allowed: clipboard_markers_allow_sync(exclude_from_monitoring, can_upload_to_cloud),
     })
+}
+
+fn contains_private_s3_invitation(text: &str) -> bool {
+    text.contains("eggclip-s3://join/")
 }
 
 #[cfg(target_os = "windows")]
@@ -495,6 +527,17 @@ fn clipboard_markers_allow_sync(
 mod tests {
     use super::*;
     use std::thread;
+
+    #[test]
+    fn private_s3_invitation_is_not_normal_clipboard_content() {
+        assert!(contains_private_s3_invitation(
+            "eggclip-s3://join/synthetic"
+        ));
+        assert!(contains_private_s3_invitation(
+            "Invitation: eggclip-s3://join/synthetic"
+        ));
+        assert!(!contains_private_s3_invitation("normal clipboard text"));
+    }
 
     #[test]
     fn rejects_empty_text() {

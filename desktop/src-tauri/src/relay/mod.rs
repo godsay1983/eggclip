@@ -5,7 +5,9 @@ pub mod bootstrap_ledger;
 pub mod bootstrap_transport;
 pub mod client;
 pub mod enrollment;
+pub mod enrollment_runtime;
 pub mod joined;
+mod owner_space;
 pub mod settings;
 pub mod signing;
 

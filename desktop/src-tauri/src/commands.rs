@@ -427,3 +427,12 @@ mod tests {
         assert!(!serialized.contains("clipboard content"));
     }
 }
+#[tauri::command]
+pub async fn s3_enrollment_action(
+    app: AppHandle,
+    runtime: tauri::State<'_, crate::relay::enrollment_runtime::EnrollmentRuntime>,
+    action: crate::relay::enrollment_runtime::EnrollmentAction,
+    input: Option<String>,
+) -> Result<crate::relay::enrollment_runtime::EnrollmentView, &'static str> {
+    crate::relay::enrollment_runtime::act(app, &runtime, action, input).await
+}
