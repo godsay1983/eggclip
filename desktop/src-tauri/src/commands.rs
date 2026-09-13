@@ -2,6 +2,34 @@ use serde::Serialize;
 use serde_json::Value;
 use tauri::{AppHandle, State};
 
+#[tauri::command]
+pub fn load_s3_settings(
+    app: AppHandle,
+) -> Result<crate::relay::settings::SettingsView, &'static str> {
+    crate::relay::settings::load_settings(app)
+}
+#[tauri::command]
+pub fn save_s3_settings(
+    app: AppHandle,
+    generation: u32,
+    config: crate::relay::S3RelayConfig,
+    input: Option<crate::relay::settings::CredentialInput>,
+    enabled: bool,
+) -> Result<crate::relay::settings::SettingsView, &'static str> {
+    crate::relay::settings::save_settings(app, generation, config, input, enabled)
+}
+#[tauri::command]
+pub fn disable_s3_settings(
+    app: AppHandle,
+    generation: u32,
+) -> Result<crate::relay::settings::SettingsView, &'static str> {
+    crate::relay::settings::disable_settings(app, generation)
+}
+#[tauri::command]
+pub async fn test_s3_settings(app: AppHandle, generation: u32) -> Result<(), &'static str> {
+    crate::relay::settings::test_settings(app, generation).await
+}
+
 use crate::{
     app_error::{AppErrorCode, AppErrorDto},
     pairing::PairingInvitationClipboardRuntime,

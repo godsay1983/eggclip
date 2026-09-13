@@ -31,6 +31,7 @@ import { LocalizedFormatter } from '../services/localization/LocalizedFormatter'
 import { AppReviewPromptCoordinator } from '../services/review/AppReviewPromptCoordinator';
 import { getAppReviewPromptCoordinator } from '../services/review/AppReviewRuntime';
 import { AppReviewService } from '../services/review/AppReviewService';
+import { S3SettingsCard } from '../components/S3SettingsCard';
 
 @Component
 export struct SettingsPage {
@@ -97,6 +98,7 @@ export struct SettingsPage {
           GridCol({ span: { sm: 12, md: 6, lg: 6 } }) {
             Column({ space: EggClipSpacing.sectionGap }) {
               this.SyncPolicyCard()
+              S3SettingsCard()
               this.HistoryPolicyCard()
             }
             .width('100%')

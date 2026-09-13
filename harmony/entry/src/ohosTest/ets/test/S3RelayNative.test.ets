@@ -1,10 +1,23 @@
 import { describe, expect, it } from '@ohos/hypium';
 import { S3NativeCrypto, S3NativeListParser } from '../../../main/ets/services/relay/S3NativeAdapters';
 import { S3Signer, ascii, hex } from '../../../main/ets/services/relay/S3Protocol';
+import { util } from '@kit.ArkTS';
+import { S3CredentialAssetStore } from '../../../main/ets/services/relay/S3CredentialAssetStore';
 
 // Requires a Harmony device runtime. Local Test SDK stubs return empty digests.
 export default function s3RelayNativeTest() {
   describe('S3RelayNative', () => {
+    it('stores_and_removes_a_unique_synthetic_asset_record', 0, async () => {
+      const vault = new S3CredentialAssetStore();
+      const reference = `eggclip.s3.${util.generateRandomUUID(false)}`;
+      try {
+        await vault.write(reference, { accessKey: 'syntheticAK', secretKey: 'syntheticSK' });
+        const restored = await vault.read(reference);
+        expect(restored?.accessKey).assertEqual('syntheticAK');
+        expect(restored?.secretKey).assertEqual('syntheticSK');
+      } finally { await vault.remove(reference); }
+      expect(await vault.read(reference)).assertNull();
+    });
     it('signs_official_aws_vector_with_native_crypto', 0, async () => {
       const crypto = new S3NativeCrypto();
       expect(hex(await crypto.sha256(ascii('abc')))).assertEqual('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { createHash, createHmac } from 'node:crypto';
+import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { createServer, request as httpRequest, type Server } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
@@ -96,7 +96,8 @@ const xml = {
 };
 const sdk: Record<string, unknown> = {
   '@kit.NetworkKit': { http }, '@kit.CryptoArchitectureKit': { cryptoFramework },
-  '@kit.ArkTS': { xml, util: { TextDecoder: { create: () => ({ decodeToString: (v: Uint8Array) => new TextDecoder('utf-8', { fatal: true }).decode(v) }) } } }
+  '@kit.ArkTS': { xml, util: { TextEncoder: class { encodeInto(value: string) { return new TextEncoder().encode(value); } },
+    generateRandomUUID: () => randomUUID(), TextDecoder: { create: () => ({ decodeToString: (v: Uint8Array) => new TextDecoder('utf-8', { fatal: true }).decode(v) }) } } }
 };
 const cache = new Map<string, unknown>();
 function load<T>(file: string): T {
@@ -121,6 +122,107 @@ const creds: Credentials = { accessKey: 'synthetic', secretKey: 'synthetic' };
 const crypto = new native.S3NativeCrypto();
 const parser = new native.S3NativeListParser();
 const client = new S3RelayClient(config, creds, crypto, new native.S3NativeHttp(), parser);
+
+type SettingsView = { generation: number; enabled: boolean; config: Config | null; credentialsConfigured: boolean };
+type Metadata = { read(): Promise<string | null>; compareAndSet(previous: string | null, next: string): Promise<void> };
+type Vault = { read(key: string): Promise<Credentials | null>; write(key: string, pair: Credentials): Promise<void>; remove(key: string): Promise<void> };
+type Probe = { run(config: Config, pair: Credentials): Promise<void> };
+type SettingsService = {
+  load(): Promise<SettingsView>; save(generation: number, config: Config, input: Credentials | null, enabled: boolean): Promise<SettingsView>;
+  disable(generation: number): Promise<SettingsView>; test(generation: number): Promise<void>;
+};
+const { S3SettingsService, S3SettingsError } = load<{
+  S3SettingsService: new (metadata: Metadata, vault: Vault, probe: Probe, randomId: () => string) => SettingsService;
+  S3SettingsError: new (code: string) => Error;
+}>(base + 'S3SettingsService.ets');
+const { S3NativeSettingsProbe } = load<{ S3NativeSettingsProbe: new () => Probe }>(base + 'S3SettingsProbe.ets');
+
+function settingsFixture(probe: Probe = { run: async () => {} }) {
+  let raw: string | null = null, failRead = false, failWrite = false, failVault = false, failVaultRead = false;
+  const values = new Map<string, Credentials>();
+  const metadata: Metadata = {
+    read: async () => { if (failRead) throw new S3SettingsError('storage'); return raw; },
+    compareAndSet: async (previous, next) => {
+      if (failWrite) throw new S3SettingsError('storage');
+      if (previous !== raw) throw new S3SettingsError('stale');
+      raw = next;
+    }
+  };
+  const vault: Vault = {
+    read: async (key) => { if (failVaultRead) throw new Error('private SDK error'); return values.get(key) ?? null; },
+    write: async (key, value) => { if (failVault) throw new Error('private SDK error'); values.set(key, { ...value }); },
+    remove: async (key) => { values.delete(key); },
+  };
+  const service = () => new S3SettingsService(metadata, vault, probe, randomUUID);
+  return { service, values, raw: () => raw, corrupt: (value: string) => { raw = value; },
+    failRead: () => { failRead = true; }, failWrite: () => { failWrite = true; },
+    failVault: () => { failVault = true; }, failVaultRead: () => { failVaultRead = true; } };
+}
+
+describe('actual ArkTS S3 settings service', () => {
+  it('restores a saved target after a new service instance without leaking credentials to metadata/UI', async () => {
+    const f = settingsFixture();
+    expect(await f.service().load()).toMatchObject({ generation: 0, enabled: false, config: null });
+    await f.service().save(0, config, creds, true);
+    const restored = await f.service().load();
+    expect(restored).toEqual({ generation: 1, config, enabled: true, credentialsConfigured: true });
+    expect(f.raw()).not.toContain('synthetic'); expect(JSON.stringify(restored)).not.toContain('synthetic');
+    restored.config!.bucket = 'external-mutation';
+    expect((await f.service().load()).config).toEqual(config);
+  });
+  it('rolls back a new credential revision if metadata commit fails', async () => {
+    const f = settingsFixture(); await f.service().save(0, config, creds, true);
+    const old = f.raw(); f.failWrite();
+    await expect(f.service().save(1, config, { accessKey: 'new', secretKey: 'new' }, true)).rejects.toMatchObject({ code: 'storage' });
+    expect(f.raw()).toBe(old); expect(f.values.size).toBe(1);
+  });
+  it.each(['write', 'readback'])('does not commit when vault %s fails', async (stage) => {
+    const f = settingsFixture(); await f.service().save(0, config, creds, true); const old = f.raw();
+    if (stage === 'write') f.failVault(); else f.failVaultRead();
+    await expect(f.service().save(1, config, creds, true)).rejects.toMatchObject({ code: 'credentials' });
+    expect(f.raw()).toBe(old); expect(f.values.size).toBe(1);
+  });
+  it('does not replace unreadable or corrupt persisted settings with defaults', async () => {
+    const broken = settingsFixture(); broken.failRead();
+    await expect(broken.service().save(0, config, creds, true)).rejects.toMatchObject({ code: 'storage' });
+    expect(broken.values.size).toBe(0);
+    const corrupt = settingsFixture(); corrupt.corrupt('{invalid');
+    await expect(corrupt.service().load()).rejects.toMatchObject({ code: 'storage' });
+    await expect(corrupt.service().save(0, config, creds, true)).rejects.toMatchObject({ code: 'storage' });
+    expect(corrupt.raw()).toBe('{invalid');
+  });
+  it('requires new keys on target change, rejects stale saves, keeps keys when disabled', async () => {
+    const f = settingsFixture(); await f.service().save(0, config, creds, true);
+    await expect(f.service().save(1, { ...config, prefix: 'eggclip/new/' }, null, true)).rejects.toMatchObject({ code: 'credentials' });
+    await expect(f.service().save(0, config, creds, true)).rejects.toMatchObject({ code: 'stale' });
+    expect((await f.service().save(1, config, null, false)).enabled).toBe(false);
+    expect(f.values.size).toBe(1);
+    const disabled = await f.service().disable(2);
+    expect(disabled).toMatchObject({ generation: 3, enabled: false, credentialsConfigured: true });
+  });
+  it('rejects a late probe result after another service saves a different target', async () => {
+    let finish!: () => void, started!: () => void;
+    const start = new Promise<void>((resolve) => { started = resolve; });
+    const probed: Config[] = [];
+    const f = settingsFixture({ run: async (target) => { probed.push(target); started(); await new Promise<void>((resolve) => { finish = resolve; }); } });
+    await f.service().save(0, config, creds, true);
+    const pending = f.service().test(1); await start;
+    await f.service().save(1, { ...config, bucket: 'new-bucket' }, creds, true);
+    finish(); await expect(pending).rejects.toMatchObject({ code: 'stale' });
+    expect(probed).toEqual([config]); expect((await f.service().load()).config!.bucket).toBe('new-bucket');
+  });
+  it('CAS prevents two new services from committing competing initial targets', async () => {
+    const f = settingsFixture();
+    const results = await Promise.allSettled([f.service().save(0, config, creds, true), f.service().save(0, { ...config, bucket: 'other-bucket' }, creds, true)]);
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect(f.values.size).toBe(1); expect((await f.service().load()).generation).toBe(1);
+  });
+  it('runs the native probe orchestration against isolated HTTP and cleans its random object', async () => {
+    const before = new Set(objects.keys());
+    await new S3NativeSettingsProbe().run(config, creds);
+    expect(new Set(objects.keys())).toEqual(before);
+  });
+});
 const bytes = (s: string) => new TextEncoder().encode(s);
 let server: Server;
 const objects = new Map<string, { body: Buffer; etag: string }>();
@@ -202,7 +304,7 @@ describe('S3 dual-language fixtures', () => {
   });
   it('GET HEAD PUT DELETE, conditional conflict and two-page LIST over isolated socket', async () => {
     const first = await client.put('eggclip/a', bytes('synthetic ciphertext'), { kind: 'notMatch', value: '*' });
-    expect(first.etag).toBe('"v1"');
+    expect(first.etag).toMatch(/^"v\d+"$/);
     expect((await client.get('eggclip/a')).body).toEqual(bytes('synthetic ciphertext'));
     expect((await client.head('eggclip/a')).etag).toBe(first.etag);
     await expect(client.put('eggclip/a', bytes('bad'), { kind: 'match', value: '"old"' })).rejects.toMatchObject({ code: 'conflict' });

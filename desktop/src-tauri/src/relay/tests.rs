@@ -140,6 +140,78 @@ struct Step {
     response: String,
     delay_ms: u64,
 }
+
+#[tokio::test]
+async fn settings_probe_checks_permissions_and_deletes_only_its_probe() {
+    let path = "/clip-test/eggclip/probes/test";
+    let mut put = step("PUT", path, 200, "", "");
+    put.condition = Some("if-none-match: *");
+    let (client, server) = fixture(
+        vec![
+            put,
+            step("HEAD", path, 200, "", ""),
+            step("GET", path, 200, "EggClip storage permission probe v1", ""),
+            step(
+                "GET",
+                "/clip-test/?list-type=2&max-keys=100&prefix=eggclip%2F",
+                200,
+                "<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>",
+                "",
+            ),
+            step("DELETE", path, 204, "", ""),
+        ],
+        Duration::from_secs(2),
+    )
+    .await;
+    assert_eq!(
+        crate::relay::settings::probe_at(&client, "eggclip/probes/test").await,
+        Ok(())
+    );
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn settings_probe_cleans_after_read_failure_and_reports_cleanup_failure() {
+    let path = "/clip-test/eggclip/probes/test";
+    for (delete_status, expected) in [(204, "unauthorized"), (403, "cleanup")] {
+        let (client, server) = fixture(
+            vec![
+                step("PUT", path, 200, "", ""),
+                step("HEAD", path, 403, "private error", ""),
+                step("DELETE", path, delete_status, "", ""),
+            ],
+            Duration::from_secs(2),
+        )
+        .await;
+        assert_eq!(
+            crate::relay::settings::probe_at(&client, "eggclip/probes/test").await,
+            Err(expected)
+        );
+        server.await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn settings_probe_does_not_delete_after_a_definite_put_rejection() {
+    for (status, expected) in [(403, "unauthorized"), (412, "conflict")] {
+        let (client, server) = fixture(
+            vec![step(
+                "PUT",
+                "/clip-test/eggclip/probes/test",
+                status,
+                "",
+                "",
+            )],
+            Duration::from_secs(2),
+        )
+        .await;
+        assert_eq!(
+            crate::relay::settings::probe_at(&client, "eggclip/probes/test").await,
+            Err(expected)
+        );
+        server.await.unwrap();
+    }
+}
 fn step(method: &'static str, path: &'static str, status: u16, body: &str, headers: &str) -> Step {
     Step { method, path, condition: None, response: format!("HTTP/1.1 {status} Test\r\nContent-Length: {}\r\nConnection: close\r\n{headers}\r\n{body}", body.len()), delay_ms: 0 }
 }

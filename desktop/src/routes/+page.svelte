@@ -1,4 +1,5 @@
 <script lang="ts">
+  import RelaySettings from "$lib/components/settings/RelaySettings.svelte";
   import ClipboardCard from "$lib/components/clipboard/ClipboardCard.svelte";
   import AboutPage from "$lib/components/about/AboutPage.svelte";
   import HistoryList from "$lib/components/clipboard/HistoryList.svelte";
@@ -338,6 +339,7 @@
         </label>
         </div>
         <p class="settings-footnote">{text($effectiveLocale, "settings.footnote")}</p>
+        <RelaySettings />
       {:else if settingsSection === "devices"}
 
       <section class="device-entry-panel" aria-label={text($effectiveLocale, "device.entryLabel")}>

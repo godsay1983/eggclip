@@ -1,6 +1,7 @@
 //! Optional S3 relay infrastructure, not connected to clipboard scheduling yet.
 
 pub mod client;
+pub mod settings;
 pub mod signing;
 
 use serde::{Deserialize, Serialize};
