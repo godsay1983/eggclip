@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createHmac, createPrivateKey, createPublicKey, sign, verify, diffieHellman, createCipheriv, createDecipheriv } from 'node:crypto';
+import { createHash, createHmac, createPrivateKey, createPublicKey, sign, verify, diffieHellman, createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import ts from 'typescript';
@@ -33,6 +33,7 @@ function load<T>(file: string): T {
   return exports as T;
 }
 const crypto = {
+  async sha256(message: Uint8Array) { return new Uint8Array(createHash('sha256').update(message).digest()); },
   async hmac(key: Uint8Array, message: Uint8Array) { return new Uint8Array(createHmac('sha256', key).update(message).digest()); },
   async sign(seed: string, message: string) { return sign(null, Buffer.from(message), privateKey('ed', seed)).toString('base64url'); },
   async verify(key: string, message: string, signature: string) { return verify(null, Buffer.from(message), publicKey('ed', key), bytes(signature)); },
@@ -157,5 +158,177 @@ describe('actual ArkTS durable approval gate', () => {
     await expect(f.ledger.approve(i, r, vector.binding, 1, async () => {
       f.control.now = i.expiresAt; return vector.response;
     })).rejects.toThrow('expired');
+  });
+});
+
+type HttpRequest = { url: string; method: string; headers: { name: string; value: string }[]; body: Uint8Array };
+type HttpResponse = { status: number; etag: string | null; body: Uint8Array };
+type Http = { send(request: HttpRequest): Promise<HttpResponse> };
+type Transport = { submit(i: Invitation, r: Request): Promise<void>; receive(i: Invitation, r: Request): Promise<Response | null> };
+const transportCore = load<{
+  S3BootstrapTransport: new (http: Http, protocol: Protocol, clock: () => number) => Transport;
+  invitationString(i: Invitation, now: number): string;
+  parseInvitationString(value: string, now: number): Invitation;
+}>('../harmony/entry/src/main/ets/services/relay/S3BootstrapTransport.ets');
+type Identity = { deviceId: string; publicKey: string; privateKeyRef: string };
+type Random = { bytes(length: number): Promise<Uint8Array>; uuid(): string };
+type Owner = { invitationString(): string; pollRequest(): Promise<Request | null>; confirmation(r: Request): Promise<{ code: string; binding: string }>;
+  approveAndDeliver(r: Request, binding: string, generation: number): Promise<void>; cancel(): Promise<void>; cleanup(): Promise<void> };
+type Joining = { submit(): Promise<void>; confirmationCode(): Promise<string>; pollGrant(): Promise<Grant | null>; pollAndImport(): Promise<string | null> };
+const flow = load<{
+  S3OwnerEnrollment: { start(grant: Grant, spaceId: string, identity: Identity, generation: number, store: LedgerStore, client: unknown,
+    provider: typeof crypto, random: Random, clock: () => number): Promise<Owner> };
+  S3JoiningEnrollment: {
+    fromString(value: string, identity: Identity, provider: typeof crypto, random: Random, transport: Transport, clock: () => number): Promise<Joining>;
+    forImport(value: string, identity: Identity, provider: typeof crypto, random: Random, transport: Transport, clock: () => number, importer: Importer): Promise<Joining>;
+  };
+}>('../harmony/entry/src/main/ets/services/relay/S3EnrollmentService.ets');
+const { S3RelayClient: RelayClient } = load<{ S3RelayClient: new (...args: unknown[]) => unknown }>('../harmony/entry/src/main/ets/services/relay/S3RelayClient.ets');
+const random: Random = { async bytes(n) { return new Uint8Array(randomBytes(n)); }, uuid: randomUUID };
+
+describe('actual ArkTS invitation-string enrollment flow', () => {
+  it('exchanges requests and encrypted delivery without joiner credentials, and retries the same ciphertext', async () => {
+    const objects = new Map<string, Uint8Array>();
+    const seen: HttpRequest[] = [];
+    let failResponse = false;
+    const http: Http = { async send(req) {
+      seen.push(req);
+      const target = new URL(req.url);
+      const key = target.pathname;
+      const signed = req.headers.some((h) => h.name === 'authorization');
+      if (!signed) {
+        expect(target.searchParams.has('X-Amz-Signature')).toBe(true);
+        expect(req.method === 'PUT' ? key.endsWith('/request') : key.endsWith('/response')).toBe(true);
+      }
+      if (req.method === 'PUT') {
+        if (req.headers.some((h) => h.name === 'if-none-match') && objects.has(key)) return { status: 412, etag: null, body: new Uint8Array() };
+        objects.set(key, req.body.slice());
+        if (failResponse && key.endsWith('/response')) { failResponse = false; throw new Error('synthetic lost response'); }
+        return { status: 200, etag: null, body: new Uint8Array() };
+      }
+      if (req.method === 'DELETE') { objects.delete(key); return { status: 204, etag: null, body: new Uint8Array() }; }
+      return { status: objects.has(key) ? 200 : 404, etag: null, body: objects.get(key)?.slice() ?? new Uint8Array() };
+    } };
+    const f = ledgerFixture();
+    const client = new RelayClient(vector.grant.config, { accessKey: vector.grant.accessKey, secretKey: vector.grant.secretKey }, crypto, http, {});
+    const owner = await flow.S3OwnerEnrollment.start(vector.grant, i.spaceId, { deviceId: i.ownerId, publicKey: i.ownerIdentity, privateKeyRef: vector.keys.ownerSeed },
+      1, f.store, client, crypto, random, f.clock);
+    expect(await owner.pollRequest()).toBeNull();
+    const uri = owner.invitationString();
+    expect(uri.startsWith('eggclip-s3://join/')).toBe(true);
+    const invite = transportCore.parseInvitationString(uri, now);
+    expect(invite.requestUrl).toContain('syntheticAK');
+    expect(JSON.stringify(invite)).not.toContain(vector.grant.secretKey);
+    expect(JSON.stringify(invite)).not.toContain(vector.grant.spaceKey);
+    const transport = new transportCore.S3BootstrapTransport(http, protocol, f.clock);
+    const storage = importFixture();
+    const joiner = await flow.S3JoiningEnrollment.forImport(uri, { deviceId: r.clientId, publicKey: r.clientIdentity, privateKeyRef: vector.keys.clientSeed }, crypto, random, transport, f.clock, storage.service());
+    await joiner.submit();
+    await expect(joiner.submit()).rejects.toThrow('conflict');
+    expect(await joiner.pollGrant()).toBeNull();
+    const request = (await owner.pollRequest())!;
+    const approval = await owner.confirmation(request);
+    expect(approval.code).toBe(await joiner.confirmationCode());
+    await expect(owner.approveAndDeliver(request, '', 1)).rejects.toThrow('confirmation');
+    failResponse = true;
+    await expect(owner.approveAndDeliver(request, approval.binding, 1)).rejects.toThrow('network');
+    await owner.approveAndDeliver(request, approval.binding, 1);
+    const deliveries = seen.filter((req) => req.method === 'PUT' && new URL(req.url).pathname.endsWith('/response'));
+    expect(deliveries).toHaveLength(2);
+    expect(deliveries[0].body).toEqual(deliveries[1].body);
+    expect(await joiner.pollAndImport()).toBe('imported');
+    expect(await storage.service().restore()).toMatchObject({ spaceId: i.spaceId, ownerId: i.ownerId, deviceId: r.clientId });
+    expect(await joiner.pollAndImport()).toBe('alreadyImported');
+    for (const object of objects.values()) expect(Buffer.from(object).toString('utf8')).not.toContain(vector.grant.secretKey);
+    await expect(owner.cancel()).rejects.toThrow('consumed');
+    await owner.cleanup(); expect(objects.size).toBe(0);
+  });
+  it('rejects redirects, oversize bodies and responses arriving after expiry', async () => {
+    const f = ledgerFixture(); let status = 302; let body = new Uint8Array();
+    const http: Http = { async send() { return { status, etag: null, body }; } };
+    const transport = new transportCore.S3BootstrapTransport(http, protocol, f.clock);
+    await expect(transport.receive(i, r)).rejects.toThrow('redirect');
+    status = 200; body = new Uint8Array(8193);
+    await expect(transport.receive(i, r)).rejects.toThrow('tooLarge');
+    const slow: Http = { async send() { f.control.now = i.expiresAt; return { status: 404, etag: null, body: new Uint8Array() }; } };
+    await expect(new transportCore.S3BootstrapTransport(slow, protocol, f.clock).receive(i, r)).rejects.toThrow('expired');
+  });
+});
+
+type Pair = { accessKey: string; secretKey: string };
+type ImportMetadata = { read(): Promise<string | null>; compareAndSet(previous: string | null, next: string): Promise<void> };
+type ImportVault = { read(ref: string): Promise<Pair | null>; write(ref: string, pair: Pair): Promise<void>; remove(ref: string): Promise<void> };
+type KeyVault = { write(ref: string, key: Uint8Array): Promise<void>; verify(ref: string, expected: Uint8Array | null): Promise<void>; remove(ref: string): Promise<void> };
+type Ticket = { raw: string | null; generation: number };
+type Joined = { spaceId: string; keyRef: string; keyVersion: number; invitationId: string };
+type Importer = { capture(): Promise<Ticket>; restore(): Promise<Joined | null>;
+  apply(ticket: Ticket, i: Invitation, r: Request, grant: Grant, protocol: Protocol, clock: () => number): Promise<string> };
+const { S3JoinedImportService } = load<{ S3JoinedImportService: new (metadata: ImportMetadata, vault: ImportVault, keys: KeyVault, uuid: () => string) => Importer }>('../harmony/entry/src/main/ets/services/relay/S3JoinedImportService.ets');
+function importFixture() {
+  let raw: string | null = null;
+  const pairs = new Map<string, Pair>(), keys = new Map<string, Uint8Array>();
+  const faults = { commit: false, key: false, verify: false, credential: false, cleanup: false, race: false };
+  const metadata: ImportMetadata = { async read() { return raw; }, async compareAndSet(previous, next) {
+    if (faults.commit) throw new Error('storage');
+    if (faults.race) raw = JSON.stringify({ generation: 1, enabled: false, config: null, credentialRef: null });
+    if (raw !== previous) throw new Error('stale'); raw = next;
+  } };
+  const vault: ImportVault = { async read(ref) { return pairs.get(ref) ?? null; }, async write(ref, pair) {
+    if (faults.credential) throw new Error('credentials'); pairs.set(ref, { ...pair });
+  }, async remove(ref) { if (faults.cleanup) throw new Error('cleanup'); pairs.delete(ref); } };
+  const keyVault: KeyVault = { async write(ref, key) { if (faults.key) throw new Error('spaceKey'); keys.set(ref, key.slice()); },
+    async verify(ref, expected) { if (faults.verify || !keys.has(ref) || (expected !== null && !Buffer.from(keys.get(ref)!).equals(expected))) throw new Error('spaceKey'); },
+    async remove(ref) { if (faults.cleanup) throw new Error('cleanup'); keys.delete(ref); } };
+  return { service: () => new S3JoinedImportService(metadata, vault, keyVault, randomUUID), faults, pairs, keys,
+    raw: () => raw, replace: (next: string) => { raw = next; }, metadata, vault };
+}
+describe('actual ArkTS durable joined-space import', () => {
+  it('restores from a new instance, excludes secrets and handles duplicate delivery without enabling a disabled relay', async () => {
+    const f = importFixture(), ticket = await f.service().capture();
+    expect(await f.service().apply(ticket, i,r,vector.grant,protocol,() => now)).toBe('imported');
+    for (const secret of [vector.grant.secretKey, vector.grant.spaceKey, i.secret, i.requestUrl]) expect(f.raw()).not.toContain(secret);
+    const restored = await f.service().restore(); expect(restored).toMatchObject({ spaceId: i.spaceId, keyVersion: vector.grant.keyVersion });
+    const settings = load<{ S3SettingsService: new (metadata: ImportMetadata, vault: ImportVault, probe: { run(): Promise<void> }, uuid: () => string) => { disable(generation: number): Promise<unknown>; load(): Promise<unknown> } }>('../harmony/entry/src/main/ets/services/relay/S3SettingsService.ets');
+    const service = new settings.S3SettingsService(f.metadata, f.vault, { async run() {} }, randomUUID);
+    await service.disable(1); const disabled = f.raw();
+    expect(await f.service().apply(ticket,i,r,vector.grant,protocol,() => now)).toBe('alreadyImported');
+    expect(f.raw()).toBe(disabled); expect(f.keys.size).toBe(1); expect(f.pairs.size).toBe(1);
+    expect(await service.load()).toMatchObject({ enabled: false, credentialsConfigured: true });
+    f.keys.delete(restored!.keyRef);
+    await expect(f.service().restore()).rejects.toThrow('spaceKey'); expect(f.raw()).toBe(disabled);
+  });
+  it.each(['credential', 'key', 'verify', 'commit', 'race'] as const)('rolls back only staged secrets on %s failure', async (fault) => {
+    const f = importFixture(), ticket = await f.service().capture(); f.faults[fault] = true;
+    f.keys.set('old-unrelated-key', new Uint8Array(32));
+    await expect(f.service().apply(ticket,i,r,vector.grant,protocol,() => now)).rejects.toThrow();
+    expect([...f.keys.keys()]).toEqual(['old-unrelated-key']); expect(f.pairs.size).toBe(0);
+    if (fault === 'race') expect(JSON.parse(f.raw()!).generation).toBe(1); else expect(f.raw()).toBeNull();
+  });
+  it('rejects expiry during staging, and cannot rebase a ticket after settings replacement', async () => {
+    const f = importFixture(), ticket = await f.service().capture(); let calls = 0;
+    await expect(f.service().apply(ticket,i,r,vector.grant,protocol,() => calls++ === 0 ? now : i.expiresAt)).rejects.toThrow('expired');
+    expect(f.raw()).toBeNull(); expect(f.keys.size + f.pairs.size).toBe(0);
+    f.replace(JSON.stringify({ generation: 1, enabled: false, config: null, credentialRef: null }));
+    await expect(f.service().apply(ticket,i,r,vector.grant,protocol,() => now)).rejects.toThrow('stale');
+  });
+  it('rejects a second request binding for the consumed invitation', async () => {
+    const f = importFixture(), ticket = await f.service().capture();
+    await f.service().apply(ticket,i,r,vector.grant,protocol,() => now);
+    const second = await protocol.signRequest(i, { ...r, nonce: randomBytes(32).toString('base64url') }, vector.keys.clientSeed, now);
+    await expect(f.service().apply(ticket,i,second,vector.grant,protocol,() => now)).rejects.toThrow('consumed');
+    expect(f.keys.size).toBe(1);
+  });
+  it('preserves a previous configuration on failure and does not roll back a committed import when cleanup fails', async () => {
+    const f = importFixture();
+    const ref = `eggclip.s3.${randomUUID()}`;
+    const previous = JSON.stringify({ generation: 5, enabled: false, config: vector.grant.config, credentialRef: ref });
+    f.replace(previous); f.pairs.set(ref, { accessKey: 'oldAK', secretKey: 'oldSK' });
+    const ticket = await f.service().capture(); f.faults.verify = true;
+    await expect(f.service().apply(ticket,i,r,vector.grant,protocol,() => now)).rejects.toThrow('spaceKey');
+    expect(f.raw()).toBe(previous); expect(f.pairs.get(ref)?.secretKey).toBe('oldSK'); expect(f.keys.size).toBe(0);
+    f.faults.verify = false; f.faults.cleanup = true;
+    expect(await f.service().apply(ticket,i,r,vector.grant,protocol,() => now)).toBe('imported');
+    expect(await f.service().restore()).toMatchObject({ spaceId: i.spaceId });
+    expect(JSON.parse(f.raw()!).credentialRef).not.toBe(ref);
   });
 });

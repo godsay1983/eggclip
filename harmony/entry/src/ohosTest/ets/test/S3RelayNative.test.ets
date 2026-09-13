@@ -9,10 +9,36 @@ import { S3BootstrapRdbRepository } from '../../../main/ets/data/repositories/S3
 import { Database } from '../../../main/ets/data/db/Database';
 import { S3BootstrapLedger } from '../../../main/ets/services/relay/S3BootstrapLedger';
 import { S3BootstrapProtocol } from '../../../main/ets/services/relay/S3BootstrapProtocol';
+import { S3EnrollmentNativeFactory } from '../../../main/ets/services/relay/S3EnrollmentNativeFactory';
+import { S3SpaceKeyHuksVault } from '../../../main/ets/services/relay/S3SpaceKeyHuksVault';
 
 // Requires a Harmony device runtime. Local Test SDK stubs return empty digests.
 export default function s3RelayNativeTest() {
   describe('S3RelayNative', () => {
+    it('joined_space_huks_readback_and_restart_reject_wrong_or_missing_key', 0, async () => {
+      const ref = `huks://eggclip/space-key/${util.generateRandomUUID(false)}/v1`;
+      const vault = new S3SpaceKeyHuksVault();
+      const key = new Uint8Array(32); key.fill(19);
+      try {
+        await vault.write(ref, key);
+        await vault.verify(ref, key);
+        await new S3SpaceKeyHuksVault().verify(ref, null);
+        const wrong = new Uint8Array(32); wrong.fill(20);
+        let rejected = false;
+        try { await vault.verify(ref, wrong); } catch (_) { rejected = true; }
+        expect(rejected).assertTrue();
+        wrong.fill(0);
+      } finally { key.fill(0); await vault.remove(ref); }
+      let missing = false;
+      try { await vault.verify(ref, null); } catch (_) { missing = true; }
+      expect(missing).assertTrue();
+    });
+    it('enrollment_factory_rejects_invalid_string_before_keys_or_network', 0, async () => {
+      let rejected = false;
+      try { await S3EnrollmentNativeFactory.join('not-an-invitation', { deviceId: '', publicKey: '', privateKeyRef: '' }); }
+      catch (_) { rejected = true; }
+      expect(rejected).assertTrue();
+    });
     it('bootstrap_rdb_compare_and_set_preserves_the_winner', 0, async () => {
       const context = abilityDelegatorRegistry.getAbilityDelegator().getAppContext();
       const store = new S3BootstrapRdbRepository(context);

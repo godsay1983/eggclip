@@ -48,6 +48,7 @@ pub struct S3Client {
     config: S3RelayConfig,
     credentials: Credentials,
     http: reqwest::Client,
+    object_limit: usize,
 }
 
 #[cfg(test)]
@@ -55,6 +56,10 @@ pub struct S3Client {
 mod tests;
 
 impl S3Client {
+    #[cfg(test)]
+    pub(crate) fn use_test_http(&mut self, http: reqwest::Client) {
+        self.http = http;
+    }
     pub fn new(config: S3RelayConfig, credentials: Credentials) -> Result<Self, RelayError> {
         config.validate().map_err(|_| RelayError::InvalidInput)?;
         if !config.path_style
@@ -80,7 +85,16 @@ impl S3Client {
             config,
             credentials,
             http,
+            object_limit: MAX_OBJECT_BYTES,
         })
+    }
+
+    pub fn with_object_limit(mut self, limit: usize) -> Result<Self, RelayError> {
+        if limit == 0 || limit > MAX_OBJECT_BYTES {
+            return Err(RelayError::InvalidInput);
+        }
+        self.object_limit = limit;
+        Ok(self)
     }
 
     pub(crate) fn target(&self, key: Option<&str>) -> Result<(String, String), RelayError> {
@@ -128,7 +142,7 @@ impl S3Client {
         body: Vec<u8>,
         condition: Condition,
     ) -> Result<RelayResponse, RelayError> {
-        if body.len() > MAX_OBJECT_BYTES {
+        if body.len() > self.object_limit {
             return Err(RelayError::TooLarge);
         }
         let (host, path) = self.target(key)?;
@@ -185,7 +199,7 @@ impl S3Client {
         if !head
             && response
                 .content_length()
-                .is_some_and(|n| n > MAX_OBJECT_BYTES as u64)
+                .is_some_and(|n| n > self.object_limit as u64)
         {
             return Err(RelayError::TooLarge);
         }
@@ -200,7 +214,7 @@ impl S3Client {
         }
         let mut body = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(network_error)? {
-            if body.len() + chunk.len() > MAX_OBJECT_BYTES {
+            if body.len() + chunk.len() > self.object_limit {
                 return Err(RelayError::TooLarge);
             }
             body.extend_from_slice(&chunk);
@@ -253,11 +267,27 @@ impl S3Client {
         method: &str,
         expires: u32,
     ) -> Result<String, RelayError> {
+        self.invitation_url_at(
+            key,
+            method,
+            expires,
+            time::OffsetDateTime::now_utc().unix_timestamp(),
+        )
+    }
+
+    pub(crate) fn invitation_url_at(
+        &self,
+        key: &str,
+        method: &str,
+        expires: u32,
+        timestamp: i64,
+    ) -> Result<String, RelayError> {
         if !["GET", "PUT"].contains(&method) || !(1..=300).contains(&expires) {
             return Err(RelayError::InvalidInput);
         }
         let (host, path) = self.target(Some(key))?;
-        let date = time::OffsetDateTime::now_utc()
+        let date = time::OffsetDateTime::from_unix_timestamp(timestamp)
+            .map_err(|_| RelayError::InvalidInput)?
             .format(time::macros::format_description!(
                 "[year][month][day]T[hour][minute][second]Z"
             ))

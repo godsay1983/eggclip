@@ -33,9 +33,14 @@ export class S3NativeCrypto implements S3Crypto {
 }
 
 export class S3NativeHttp implements S3Http {
+  private objectLimit: number;
+  constructor(objectLimit: number = MAX_S3_BYTES) {
+    if (!Number.isInteger(objectLimit) || objectLimit < 1 || objectLimit > MAX_S3_BYTES) throw new S3Error('invalidInput');
+    this.objectLimit = objectLimit;
+  }
   async send(request: S3Request): Promise<S3Response> {
     if (!request.url.startsWith('https://')) throw new S3Error('invalidInput');
-    if (request.body.length > MAX_S3_BYTES) throw new S3Error('tooLarge');
+    if (request.body.length > this.objectLimit) throw new S3Error('tooLarge');
     const headers: Record<string, string> = {};
     for (const header of request.headers) headers[header.name] = header.value;
     const client = http.createHttp();
@@ -53,7 +58,7 @@ export class S3NativeHttp implements S3Http {
       const options: http.HttpRequestOptions = {
         method: request.method as http.RequestMethod, header: headers,
         expectDataType: http.HttpDataType.ARRAY_BUFFER, usingCache: false,
-        connectTimeout: 5000, readTimeout: 15000, maxLimit: MAX_S3_BYTES, maxRedirects: 0
+        connectTimeout: 5000, readTimeout: 15000, maxLimit: this.objectLimit, maxRedirects: 0
       };
       if (request.method === 'PUT') {
         const bytes = new Uint8Array(request.body.length);
@@ -63,7 +68,7 @@ export class S3NativeHttp implements S3Http {
       const pending = client.request(request.url, options).then((response: http.HttpResponse): S3Response => {
         const result = response.result;
         if (!(result instanceof ArrayBuffer)) throw new S3Error('invalidResponse');
-        if (result.byteLength > MAX_S3_BYTES) throw new S3Error('tooLarge');
+        if (result.byteLength > this.objectLimit) throw new S3Error('tooLarge');
         const values = response.header as Record<string, Object>;
         let etag: string | null = null;
         for (const name of Object.keys(values)) {

@@ -66,7 +66,12 @@ export class S3RelayClient {
     }
   }
   invitationUrl(key: string, method: string, expires: number): Promise<string> {
+    return this.invitationUrlAt(key, method, expires, Math.floor(Date.now() / 1000) * 1000);
+  }
+  invitationUrlAt(key: string, method: string, expires: number, createdAt: number): Promise<string> {
     if ((method !== 'GET' && method !== 'PUT') || !Number.isInteger(expires) || expires < 1 || expires > 300) throw new S3Error('invalidInput');
-    return this.signer.presign(this.date(), method, s3Target(this.config, key), expires);
+    if (!Number.isSafeInteger(createdAt) || createdAt <= 0 || createdAt % 1000 !== 0 || createdAt > 253402300799000) throw new S3Error('invalidInput');
+    const date = new Date(createdAt).toISOString().replace(/[-:]/g, '').substring(0, 15) + 'Z';
+    return this.signer.presign(date, method, s3Target(this.config, key), expires);
   }
 }

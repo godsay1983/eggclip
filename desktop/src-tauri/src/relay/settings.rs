@@ -18,11 +18,13 @@ static SETTINGS_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Record {
-    generation: u32,
-    enabled: bool,
-    config: Option<S3RelayConfig>,
-    credential_ref: Option<String>,
+pub(super) struct Record {
+    pub generation: u32,
+    pub enabled: bool,
+    pub config: Option<S3RelayConfig>,
+    pub credential_ref: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub joined_space: Option<super::joined::JoinedSpace>,
 }
 
 #[derive(Serialize)]
@@ -42,11 +44,20 @@ pub struct CredentialInput {
     secret_key: String,
 }
 
-fn read(metadata: &impl RelayMetadata) -> Result<Record, &'static str> {
-    let record: Record = match metadata.read()? {
+pub(super) fn read(metadata: &impl RelayMetadata) -> Result<Record, &'static str> {
+    decode(metadata.read()?.as_deref())
+}
+pub(super) fn decode(raw: Option<&str>) -> Result<Record, &'static str> {
+    let record: Record = match raw {
         None => Record::default(),
         Some(value) => serde_json::from_str(&value).map_err(|_| "storage")?,
     };
+    if let Some(joined) = &record.joined_space {
+        joined.validate()?;
+        if record.config.is_none() || joined.import_generation > record.generation {
+            return Err("storage");
+        }
+    }
     if let Some(config) = &record.config {
         config.validate().map_err(|_| "storage")?;
     }
@@ -63,7 +74,7 @@ fn read(metadata: &impl RelayMetadata) -> Result<Record, &'static str> {
     Ok(record)
 }
 
-fn credentials(
+pub(super) fn credentials(
     record: &Record,
     vault: &impl SecretBytesStore,
 ) -> Result<Credentials, &'static str> {
@@ -78,7 +89,7 @@ fn credentials(
     Credentials::new(input.access_key, input.secret_key).map_err(|_| "credentials")
 }
 
-fn view(record: Record, vault: &impl SecretBytesStore) -> SettingsView {
+pub(super) fn view(record: Record, vault: &impl SecretBytesStore) -> SettingsView {
     let configured = credentials(&record, vault).is_ok();
     SettingsView {
         generation: record.generation,
@@ -97,7 +108,8 @@ fn save(
     enabled: bool,
 ) -> Result<SettingsView, &'static str> {
     config.validate().map_err(|_| "invalidInput")?;
-    let old = read(metadata)?;
+    let raw = metadata.read()?;
+    let old = decode(raw.as_deref())?;
     if old.generation != expected {
         return Err("stale");
     }
@@ -130,6 +142,18 @@ fn save(
     let next = Record {
         generation: old.generation.checked_add(1).ok_or("storage")?,
         enabled,
+        joined_space: if old
+            .config
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(|_| "storage")?
+            == Some(serde_json::to_string(&config).map_err(|_| "storage")?)
+        {
+            old.joined_space.clone()
+        } else {
+            None
+        },
         config: Some(config),
         credential_ref: Some(reference.clone()),
     };
@@ -150,7 +174,7 @@ fn save(
             return Err("credentials");
         }
     }
-    if let Err(error) = metadata.write(&json) {
+    if let Err(error) = metadata.compare_and_set(raw.as_deref(), &json) {
         if supplied {
             let _ = vault.delete_secret(&reference);
         }
@@ -169,13 +193,17 @@ fn disable(
     vault: &impl SecretBytesStore,
     expected: u32,
 ) -> Result<SettingsView, &'static str> {
-    let mut record = read(metadata)?;
+    let raw = metadata.read()?;
+    let mut record = decode(raw.as_deref())?;
     if record.generation != expected {
         return Err("stale");
     }
     record.enabled = false;
     record.generation = record.generation.checked_add(1).ok_or("storage")?;
-    metadata.write(&serde_json::to_string(&record).map_err(|_| "storage")?)?;
+    metadata.compare_and_set(
+        raw.as_deref(),
+        &serde_json::to_string(&record).map_err(|_| "storage")?,
+    )?;
     Ok(view(record, vault))
 }
 
@@ -271,7 +299,7 @@ pub(super) async fn probe_at(client: &S3Client, key: &str) -> Result<(), &'stati
     }
 }
 
-fn error_code(error: RelayError) -> &'static str {
+pub(super) fn error_code(error: RelayError) -> &'static str {
     match error {
         RelayError::InvalidInput => "invalidInput",
         RelayError::Crypto => "crypto",
