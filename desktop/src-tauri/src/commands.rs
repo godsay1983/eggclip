@@ -3,6 +3,16 @@ use serde_json::Value;
 use tauri::{AppHandle, State};
 
 #[tauri::command]
+pub async fn remove_s3_member(
+    app: AppHandle,
+    device_id: String,
+    space_id: String,
+    key_version: u32,
+) -> Result<(), &'static str> {
+    crate::relay::rotation_runtime::remove(app, device_id, space_id, key_version).await
+}
+
+#[tauri::command]
 pub async fn copy_s3_received_text(app: AppHandle, id: String) -> Result<(), &'static str> {
     crate::relay::manual::copy_received(app, id).await
 }

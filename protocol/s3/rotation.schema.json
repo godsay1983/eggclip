@@ -1,0 +1,117 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "EggClip S3 signed recovery registration and key delivery v1",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/registration"
+    },
+    {
+      "$ref": "#/$defs/packet"
+    }
+  ],
+  "$defs": {
+    "uuid": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "key": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{43}$"
+    },
+    "signature": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{86}$"
+    },
+    "registration": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "spaceId": {
+          "$ref": "#/$defs/uuid"
+        },
+        "keyVersion": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "deviceId": {
+          "$ref": "#/$defs/uuid"
+        },
+        "recipientKey": {
+          "$ref": "#/$defs/key"
+        },
+        "signature": {
+          "$ref": "#/$defs/signature"
+        }
+      },
+      "required": [
+        "version",
+        "spaceId",
+        "keyVersion",
+        "deviceId",
+        "recipientKey",
+        "signature"
+      ]
+    },
+    "packet": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "spaceId": {
+          "$ref": "#/$defs/uuid"
+        },
+        "keyVersion": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "deviceId": {
+          "$ref": "#/$defs/uuid"
+        },
+        "recipientKey": {
+          "$ref": "#/$defs/key"
+        },
+        "signature": {
+          "$ref": "#/$defs/signature"
+        },
+        "ownerId": {
+          "$ref": "#/$defs/uuid"
+        },
+        "ephemeralKey": {
+          "$ref": "#/$defs/key"
+        },
+        "nonce": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{16}$"
+        },
+        "body": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{58}$"
+        },
+        "tag": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{22}$"
+        }
+      },
+      "required": [
+        "version",
+        "spaceId",
+        "keyVersion",
+        "ownerId",
+        "deviceId",
+        "recipientKey",
+        "ephemeralKey",
+        "nonce",
+        "body",
+        "tag",
+        "signature"
+      ]
+    }
+  }
+}

@@ -7,8 +7,11 @@ use crate::{identity::LocalDeviceIdentitySummary, secret_store::SecretBytesStore
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
-const KEY: &str = "s3_relay_owner_v1";
-#[derive(Serialize, Deserialize)]
+pub(super) const KEY: &str = "s3_relay_owner_v1";
+fn first_version() -> u32 {
+    1
+}
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct OwnerSpace {
     version: u32,
@@ -17,6 +20,8 @@ pub(super) struct OwnerSpace {
     owner_id: String,
     owner_identity: String,
     pub key_ref: String,
+    #[serde(default = "first_version")]
+    pub key_version: u32,
 }
 
 pub(super) fn restore(
@@ -38,6 +43,7 @@ pub(super) fn restore(
         .strip_prefix("eggclip.relay.owner.")
         .ok_or("storage")?;
     if owner.version != 1
+        || owner.key_version == 0
         || uuid::Uuid::parse_str(key)
             .map_err(|_| "storage")?
             .to_string()
@@ -183,6 +189,7 @@ pub(super) fn grant(
             .strip_prefix("eggclip.relay.owner.")
             .ok_or("storage")?;
         if old.version != 1
+            || old.key_version == 0
             || uuid::Uuid::parse_str(key_id)
                 .map_err(|_| "storage")?
                 .to_string()
@@ -227,6 +234,7 @@ pub(super) fn grant(
             owner_id: identity.device_id.clone(),
             owner_identity: identity.identity_public_key.clone(),
             key_ref: format!("eggclip.relay.owner.{}", uuid::Uuid::new_v4()),
+            key_version: 1,
         };
         let saved = (|| {
             vault
@@ -262,7 +270,7 @@ pub(super) fn grant(
             access_key: pair.access_key.to_string(),
             secret_key: pair.secret_key.to_string(),
             space_key: crate::crypto::encode_base64url(key.as_ref()),
-            key_version: 1,
+            key_version: profile.key_version,
         },
         settings.generation,
     ))

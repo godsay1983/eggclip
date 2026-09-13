@@ -1,0 +1,20 @@
+// Synthetic deterministic interop fixture only. Prints JSON; never reads app data or credentials.
+import {createPrivateKey,createPublicKey,sign,diffieHellman,hkdfSync,createHash,createCipheriv} from 'node:crypto';
+const b=v=>Buffer.from(v,'base64url'),e=v=>Buffer.from(v).toString('base64url');
+const privateKey=(kind,seed)=>createPrivateKey({format:'der',type:'pkcs8',key:Buffer.concat([Buffer.from(kind==='ed'?'302e020100300506032b657004220420':'302e020100300506032b656e04220420','hex'),b(seed)])});
+const publicRaw=(kind,seed)=>e(createPublicKey(privateKey(kind,seed)).export({format:'der',type:'spki'}).subarray(-32));
+const keys={ownerSeed:e(Buffer.alloc(32,41)),clientSeed:e(Buffer.alloc(32,42)),clientPrivate:e(Buffer.alloc(32,43)),ephemeralPrivate:e(Buffer.alloc(32,44)),root:e(Buffer.alloc(32,45))};
+const spaceId='00000000-0000-4000-8000-000000000001';
+const owner={deviceId:'00000000-0000-4000-8000-000000000002',identity:publicRaw('ed',keys.ownerSeed)};
+const client={deviceId:'00000000-0000-4000-8000-000000000003',identity:publicRaw('ed',keys.clientSeed)};
+const head={version:1,spaceId,keyVersion:2,ownerId:owner.deviceId,revision:1,members:[owner,client],signature:''};
+head.signature=e(sign(null,Buffer.from(JSON.stringify(['eggclip-relay-members-v1',spaceId,2,owner.deviceId,1,head.members.map(p=>[p.deviceId,p.identity])])),privateKey('ed',keys.ownerSeed)));
+const registration={version:1,spaceId,keyVersion:2,deviceId:client.deviceId,recipientKey:publicRaw('x',keys.clientPrivate),signature:''};
+registration.signature=e(sign(null,Buffer.from(JSON.stringify(['eggclip-relay-recovery-v1',spaceId,2,client.deviceId,registration.recipientKey])),privateKey('ed',keys.clientSeed)));
+const packet={version:1,spaceId,keyVersion:2,ownerId:owner.deviceId,deviceId:client.deviceId,recipientKey:registration.recipientKey,ephemeralKey:publicRaw('x',keys.ephemeralPrivate),nonce:e(Buffer.alloc(12,46)),body:'',tag:'',signature:''};
+const aad=JSON.stringify(['eggclip-relay-key-v1',spaceId,2,owner.deviceId,client.deviceId,packet.recipientKey,packet.ephemeralKey,packet.nonce]);
+const shared=diffieHellman({privateKey:privateKey('x',keys.ephemeralPrivate),publicKey:createPublicKey(privateKey('x',keys.clientPrivate))});
+const key=Buffer.from(hkdfSync('sha256',shared,createHash('sha256').update(aad).digest(),'EggClip S3 rotation delivery v1',32));
+const cipher=createCipheriv('aes-256-gcm',key,b(packet.nonce));cipher.setAAD(Buffer.from(aad));packet.body=e(Buffer.concat([cipher.update(keys.root,'utf8'),cipher.final()]));packet.tag=e(cipher.getAuthTag());
+packet.signature=e(sign(null,Buffer.from(JSON.stringify(['eggclip-relay-key-signature-v1',aad,packet.body,packet.tag])),privateKey('ed',keys.ownerSeed)));
+console.log(JSON.stringify({note:'Synthetic test material; never production keys',keys,owner,client,head,registration,packet},null,2));

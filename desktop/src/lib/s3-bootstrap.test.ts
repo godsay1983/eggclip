@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import ts from 'typescript';
 import vector from '../../../protocol/test-vectors/s3/bootstrap.json';
+import rotationVector from '../../../protocol/test-vectors/s3/rotation.json';
 
 type Invitation = typeof vector.invitation;
 type Request = typeof vector.request;
@@ -63,6 +64,95 @@ const core = load<{
 }>('../harmony/entry/src/main/ets/services/relay/S3BootstrapProtocol.ets');
 const protocol = new core.S3BootstrapProtocol(crypto);
 const i = vector.invitation, r = vector.request, now = i.createdAt;
+
+type RotationHead=typeof rotationVector.head;
+type RecoveryRequest=typeof rotationVector.registration;
+type RotationOwner=typeof rotationVector.owner;
+type RotationCore={
+  head(wire:string,space:string,owner:RotationOwner,minimum:number,old:RotationHead|null):Promise<RotationHead>;
+  register(head:RotationHead,self:RotationOwner,id:string,secret:string):Promise<RecoveryRequest>;
+  open(wire:string,head:RotationHead,owner:RotationOwner,request:RecoveryRequest,secret:string):Promise<Uint8Array>;
+};
+const rotation=new (load<{S3Rotation:new(c:typeof crypto,h:typeof crypto)=>RotationCore}>('../harmony/entry/src/main/ets/services/relay/S3Rotation.ets').S3Rotation)(crypto,crypto);
+type HeadStore={read():Promise<string|null>;compareAndSet(old:string|null,next:string):Promise<void>};
+type RotationTransport={get(path:string):Promise<{wire:string;etag:string}|null>;put(path:string,wire:string,etag:string|null):Promise<void>};
+type RotationRefresh=(p:RotationCore,s:HeadStore,t:RotationTransport,space:string,epoch:number,owner:RotationOwner,self:RotationOwner,id:string,recovery:()=>Promise<string>,importKey:(head:RotationHead,root:Uint8Array)=>Promise<void>)=>Promise<void>;
+const rotationRefresh=load<{refreshRotation:RotationRefresh}>('../harmony/entry/src/main/ets/services/relay/S3RotationRefresh.ets').refreshRotation;
+describe('S3 rotation Rust / actual ArkTS / independent Node vectors',()=>{
+  const v=rotationVector;
+  it('shows the verified 5-to-4 member change while key recovery is still pending, without changing transfer peers',async()=>{
+    const old:RotationHead={...v.head,keyVersion:1,members:[...v.head.members]};
+    for(let n=4;n<=6;n++)old.members.push({deviceId:`00000000-0000-4000-8000-00000000000${n}`,identity:createPublicKey(privateKey('ed',Buffer.alloc(32,n).toString('base64url'))).export({format:'der',type:'spki'}).subarray(-32).toString('base64url')});
+    const signHead=async(h:RotationHead)=>({...h,signature:await crypto.sign(v.keys.ownerSeed,JSON.stringify(['eggclip-relay-members-v1',h.spaceId,h.keyVersion,h.ownerId,h.revision,h.members.map(p=>[p.deviceId,p.identity])]))});
+    const before=await signHead(old);const after=await signHead({...old,keyVersion:2,members:old.members.slice(0,4)});
+    let head=JSON.stringify(after);const trusted=JSON.stringify(before);
+    const store=(read:()=>string):HeadStore=>({async read(){return read();},async compareAndSet(){throw new Error('display must not write');}});
+    const Service=load<{S3MemberSnapshot:new(c:typeof crypto)=>{read(h:HeadStore,m:HeadStore,space:string,epoch:number,owner:RotationOwner,self:RotationOwner):Promise<{members:RotationOwner[];status:string}>}}>('../harmony/entry/src/main/ets/services/relay/S3MemberSnapshot.ets').S3MemberSnapshot;
+    const service=new Service(crypto),read=()=>service.read(store(()=>head),store(()=>trusted),v.head.spaceId,1,v.owner,v.client);
+    expect(await read()).toEqual({members:after.members,status:'keyPending'});expect(JSON.parse(trusted).members).toHaveLength(5);
+    const removed=await signHead({...after,members:after.members.filter(p=>p.deviceId!==v.client.deviceId)});head=JSON.stringify(removed);
+    expect(await read()).toEqual({members:removed.members,status:'revoked'});
+    head=JSON.stringify({...removed,revision:2});await expect(read()).rejects.toThrow('identity');
+  });
+  it('imports only after secure readback and cleans uncommitted keys on CAS failure',async()=>{
+    const oldRef='huks://eggclip/space-key/00000000-0000-4000-8000-000000000011/v1';
+    const nextId='00000000-0000-4000-8000-000000000012';
+    const original=JSON.stringify({generation:1,enabled:true,config:vector.grant.config,credentialRef:'eggclip.s3.00000000-0000-4000-8000-000000000013',
+      joinedSpace:{version:1,spaceId:v.head.spaceId,ownerId:v.owner.deviceId,ownerIdentity:v.owner.identity,deviceId:v.client.deviceId,deviceIdentity:v.client.identity,
+        keyVersion:1,keyRef:oldRef,invitationId:vector.invitation.invitationId,requestBinding:vector.binding,importGeneration:1}});
+    let raw=original,failReadback=true,failCommit=false;
+    const saved=new Map<string,Uint8Array>([[oldRef,new Uint8Array(32)]]);
+    const metadata={async read(){return raw;},async compareAndSet(old:string|null,next:string){expect(old).toBe(raw);if(failCommit)throw new Error('stale');raw=next;}};
+    const vault={async write(ref:string,root:Uint8Array){saved.set(ref,root.slice());},async verify(ref:string,expected:Uint8Array|null){if(failReadback)throw new Error('spaceKey');expect(saved.get(ref)).toEqual(expected);},async remove(ref:string){saved.delete(ref);}};
+    const Service=load<{S3RotationImportService:new(m:typeof metadata,k:typeof vault,id:()=>string,check:()=>Promise<void>)=>{apply(h:RotationHead,r:Uint8Array):Promise<void>}}>('../harmony/entry/src/main/ets/services/relay/S3RotationImportService.ets').S3RotationImportService;
+    const service=new Service(metadata,vault,()=>nextId,async()=>{}),root=new Uint8Array(bytes(v.keys.root));
+    await expect(service.apply(v.head,root)).rejects.toThrow('spaceKey');expect(raw).toBe(original);expect(saved.size).toBe(1);
+    failReadback=false;failCommit=true;
+    await expect(service.apply(v.head,root)).rejects.toThrow('stale');expect(raw).toBe(original);expect(saved.size).toBe(1);
+    failCommit=false;await service.apply(v.head,root);
+    expect(JSON.parse(raw).generation).toBe(2);expect(JSON.parse(raw).joinedSpace.keyVersion).toBe(2);
+    expect(JSON.parse(raw).joinedSpace.keyRef).toBe(`huks://eggclip/space-key/${nextId}/v1`);expect(saved.has(oldRef)).toBe(true);
+    expect(raw).not.toContain(v.keys.root);await expect(service.apply(v.head,root)).rejects.toThrow('rollback');
+  });
+  it('verifies head and exact recovery signature and decrypts recipient-only packet',async()=>{
+    expect(await rotation.head(JSON.stringify(v.head),v.head.spaceId,v.owner,1,null)).toEqual(v.head);
+    expect(await rotation.register(v.head,v.client,v.keys.clientSeed,v.keys.clientPrivate)).toEqual(v.registration);
+    expect(Buffer.from(await rotation.open(JSON.stringify(v.packet),v.head,v.owner,v.registration,v.keys.clientPrivate)).toString('base64url')).toBe(v.keys.root);
+  });
+  it('rejects rollback, owner substitution, tampering, wrong recipient, and unknown fields',async()=>{
+    await expect(rotation.head(JSON.stringify(v.head),v.head.spaceId,v.owner,3,null)).rejects.toThrow('rollback');
+    await expect(rotation.head(JSON.stringify(v.head),v.head.spaceId,v.client,1,null)).rejects.toThrow();
+    for(const packet of [{...v.packet,extra:true},{...v.packet,keyVersion:1},{...v.packet,tag:Buffer.alloc(16).toString('base64url')},{...v.packet,recipientKey:v.packet.ephemeralKey}])
+      await expect(rotation.open(JSON.stringify(packet),v.head,v.owner,v.registration,v.keys.clientPrivate)).rejects.toThrow();
+    await expect(rotation.open(JSON.stringify(v.packet),v.head,v.owner,v.registration,v.keys.ephemeralPrivate)).rejects.toThrow('target');
+  });
+  it('registers while owner is offline, retries storage failure, imports once packet arrives, and blocks missing head',async()=>{
+    let cache:string|null=null;const objects=new Map<string,string>();const headPath=`spaces/${v.head.spaceId}/head.json`;
+    objects.set(headPath,JSON.stringify(v.head));
+    const store:HeadStore={async read(){return cache;},async compareAndSet(old,next){expect(old).toBe(cache);cache=next;}};
+    const transport:RotationTransport={async get(path){const wire=objects.get(path);return wire===undefined?null:{wire,etag:'etag'};},async put(path,wire,etag){expect(etag!==null).toBe(objects.has(path));objects.set(path,wire);}};
+    let imports=0,fail=true;
+    const run=()=>rotationRefresh(rotation,store,transport,v.head.spaceId,1,v.owner,v.client,v.keys.clientSeed,async()=>v.keys.clientPrivate,async(head,root)=>{
+      expect(head).toEqual(v.head);expect(Buffer.from(root).toString('base64url')).toBe(v.keys.root);if(fail)throw new Error('spaceKey');imports++;
+    });
+    await expect(run()).rejects.toThrow('keyPending');expect(imports).toBe(0);
+    expect(JSON.parse(objects.get(`spaces/${v.head.spaceId}/v2/recovery/${v.client.deviceId}.json`)!)).toEqual(v.registration);
+    objects.set(`spaces/${v.head.spaceId}/v2/keys/${v.client.deviceId}/${v.registration.recipientKey}.json`,JSON.stringify(v.packet));
+    await expect(run()).rejects.toThrow('spaceKey');expect(imports).toBe(0);fail=false;
+    await expect(run()).rejects.toThrow('keyUpdated');expect(imports).toBe(1);
+    await rotationRefresh(rotation,store,transport,v.head.spaceId,2,v.owner,v.client,v.keys.clientSeed,async()=>{throw new Error('must not use recovery');},async()=>{throw new Error('must not import');});
+    objects.delete(headPath);await expect(run()).rejects.toThrow('membershipMissing');
+  });
+  it('persists a revoked head without registering or uploading any recovery material',async()=>{
+    const head={...v.head,members:[v.owner]};
+    head.signature=await crypto.sign(v.keys.ownerSeed,JSON.stringify(['eggclip-relay-members-v1',head.spaceId,head.keyVersion,head.ownerId,head.revision,head.members.map(p=>[p.deviceId,p.identity])]));
+    let cache:string|null=null;
+    await expect(rotationRefresh(rotation,{async read(){return cache;},async compareAndSet(_,next){cache=next;}},
+      {async get(){return {wire:JSON.stringify(head),etag:'tag'};},async put(){throw new Error('must not upload');}},head.spaceId,1,v.owner,v.client,v.keys.clientSeed,
+      async()=>{throw new Error('must not access vault');},async()=>{throw new Error('must not import');})).rejects.toThrow('revoked');
+    expect(cache).toBe(JSON.stringify(head));
+  });
+});
 
 describe('S3 bootstrap Rust / actual ArkTS shared vectors', () => {
   it('matches signed request, confirmation, binding and exact encrypted delivery', async () => {

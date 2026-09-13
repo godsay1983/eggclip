@@ -1,5 +1,18 @@
 import type { SupportedLocale } from './types';
 const labels={
+  remove:['移除设备','Remove device'],cancel:['取消','Cancel'],confirmRemove:['移除并更新密钥','Remove and rotate key'],
+  removeWarning:['将释放一个名额，并更新空间密钥。请保持管理电脑在线，保留设备会自动领取新密钥；旧版本设备须先升级。面板将切换为新版本记录，旧待发不会自动重发。此操作不会撤销共享 S3 凭据，完整撤销还需在存储服务商处轮换凭据。','This frees a slot and rotates the space key. Keep the owner online so retained devices can recover; older clients must upgrade first. The panel switches to the new epoch; old pending records are not resent. Shared S3 credentials remain valid; rotate them at your storage provider to revoke bucket access.'],
+  rotationPending:['设备已在本机移除，正在发布新密钥版本；请保持管理电脑在线。','Device removed locally. Publishing the new key epoch; keep the owner online.'],
+  revoked:['本机已被此 S3 空间移除，已停止传输。如需重新加入，请申请新邀请。','This device was removed from the S3 space. Transfer stopped. Request a new invitation to rejoin.'],
+  keyPending:['等待管理电脑交付新密钥，将自动重试。请保持管理电脑在线并启用 S3 同步。','Waiting for a new key from the owner. Retrying automatically; keep the owner online with S3 sync enabled.'],
+  keyUpdated:['空间密钥已安全更新，将恢复同步。','Space key securely updated. Sync will resume.'],
+  recoveryKey:['无法安全保存密钥恢复材料，请解锁设备后重试。','Cannot securely store key recovery material. Unlock the device and retry.'],
+  coordinatorOnly:['请在创建此 S3 空间的管理电脑上移除设备。','Remove devices on the computer that created this S3 space.'],
+  members:['空间设备','Space devices'],thisDevice:['本机','This device'],spaceOwner:['空间管理电脑','Space owner'],member:['成员设备','Member device'],
+  membershipPending:['等待空间管理电脑发布成员更新，将自动重试。','Waiting for the space owner to publish the member update. Retrying automatically.'],
+  memberNotice:['已知成员，不代表在线。共享 S3 凭据的完整撤销还需在存储服务商处轮换凭据。','Known members, not online status. Full revocation of shared S3 access also requires rotating credentials at the storage provider.'],
+  membershipMissing:['已验证的成员表暂不可用，已停止本轮传输，请重试。','The verified member list is unavailable. This transfer pass was stopped; please retry.'],
+  rotationRequired:['成员移除需要完成空间密钥轮换，未采用此成员表。','Member removal requires key rotation. This member list was not applied.'],
   title:['S3 文本收发','S3 text transfer'],
   notice:['普通复制自动上传，托盘中继续收发。Windows 在线新消息按“自动写入”设置更新剪贴板；启动或断网补回的旧消息只显示在记录中。鸿蒙接收后仍需点击复制。','Local copies upload automatically, including in the tray. On Windows, live messages follow the Auto-write setting; startup and recovery history never replaces the clipboard. Harmony still requires tapping Copy.'],
   send:['发送本机剪贴板到 S3','Send local clipboard to S3'],sync:['同步 / 重试','Sync / Retry'],refresh:['刷新配置与记录','Refresh settings and records'],copy:['复制','Copy'],

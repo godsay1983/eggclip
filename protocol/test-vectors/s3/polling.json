@@ -23,6 +23,9 @@
     {"status":"disabled","changed":false,"jitter":0,"delay":30000},
     {"status":"notJoined","changed":false,"jitter":0,"delay":30000},
     {"status":"busy","changed":false,"jitter":0,"delay":2500},
-    {"status":"stale","changed":false,"jitter":0,"delay":2500}
+    {"status":"stale","changed":false,"jitter":0,"delay":2500},
+    {"status":"membershipPending","changed":false,"jitter":200,"delay":2700},
+    {"status":"keyUpdated","changed":false,"jitter":0,"delay":2500},
+    {"status":"keyPending","changed":false,"jitter":100,"delay":5100}
   ]
 ]

@@ -1,0 +1,57 @@
+{
+  "note": "Synthetic test material; never production keys",
+  "keys": {
+    "ownerSeed": "KSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSk",
+    "clientSeed": "KioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKio",
+    "clientPrivate": "KysrKysrKysrKysrKysrKysrKysrKysrKysrKysrKys",
+    "ephemeralPrivate": "LCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCw",
+    "root": "LS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0"
+  },
+  "owner": {
+    "deviceId": "00000000-0000-4000-8000-000000000002",
+    "identity": "-kg0FH9uaQw2k-_2EzYEZAPNiuKhTzGzxAc1hWkjlWU"
+  },
+  "client": {
+    "deviceId": "00000000-0000-4000-8000-000000000003",
+    "identity": "GX9rI-FshTLGq8g4-s1ep4m-DHaykgM0A5v6iz02jWE"
+  },
+  "head": {
+    "version": 1,
+    "spaceId": "00000000-0000-4000-8000-000000000001",
+    "keyVersion": 2,
+    "ownerId": "00000000-0000-4000-8000-000000000002",
+    "revision": 1,
+    "members": [
+      {
+        "deviceId": "00000000-0000-4000-8000-000000000002",
+        "identity": "-kg0FH9uaQw2k-_2EzYEZAPNiuKhTzGzxAc1hWkjlWU"
+      },
+      {
+        "deviceId": "00000000-0000-4000-8000-000000000003",
+        "identity": "GX9rI-FshTLGq8g4-s1ep4m-DHaykgM0A5v6iz02jWE"
+      }
+    ],
+    "signature": "8aRSRpz1bHzInq5266PELh0tiaczkrQwTPGXnu_sfcjptTBmyav2g7JJ3LzCHl9gXrZAt9znWkFu6o52-1dyBw"
+  },
+  "registration": {
+    "version": 1,
+    "spaceId": "00000000-0000-4000-8000-000000000001",
+    "keyVersion": 2,
+    "deviceId": "00000000-0000-4000-8000-000000000003",
+    "recipientKey": "RcfgFQstarnyXIJXGUsUmMdCIhgTabXh_w2XqYUVmlM",
+    "signature": "es5o6ddp93kPn1iDXwmwXMGt1vXsU_dG4hi-jNErdoe2ovaDW_ZxvBRlvnPQz8EZTlGlFI6IuILnp_NF06OIBQ"
+  },
+  "packet": {
+    "version": 1,
+    "spaceId": "00000000-0000-4000-8000-000000000001",
+    "keyVersion": 2,
+    "ownerId": "00000000-0000-4000-8000-000000000002",
+    "deviceId": "00000000-0000-4000-8000-000000000003",
+    "recipientKey": "RcfgFQstarnyXIJXGUsUmMdCIhgTabXh_w2XqYUVmlM",
+    "ephemeralKey": "EAfjeUpuIZkK8s_tSFUaJE8w0vLmgogrrNlsvLMF3QM",
+    "nonce": "Li4uLi4uLi4uLi4u",
+    "body": "0duFBh0rWmz3GQVwEW230phhHVYzoy_QHqG2gahfdIlJbR0Tw6p1Yexbag",
+    "tag": "sl4r7o1cbJnCdkg2XzwFaw",
+    "signature": "1OfLRGZDJFiifcqkwRkYuiLddxTDdkdKw02oB5NRexsf7AGVZ_lIg_qhgFjU9H8aN8_lh_2k4063RyE22Z0GBg"
+  }
+}

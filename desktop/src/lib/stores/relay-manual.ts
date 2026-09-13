@@ -1,6 +1,7 @@
 import { writable } from 'svelte/store';
 import { relayManualApi,type RelayManualView } from '$lib/api/relay-manual';
-export function createRelayManualStore(api=relayManualApi){
+type ManualApi=Pick<typeof relayManualApi,'run'|'copy'> & Partial<Pick<typeof relayManualApi,'remove'>>;
+export function createRelayManualStore(api:ManualApi=relayManualApi){
   let busy=false;
   let disposed=false;
   let pendingStatus:string|undefined;
@@ -42,7 +43,19 @@ export function createRelayManualStore(api=relayManualApi){
       }
     }finally{readingProgress=false;}
   }
-  return {subscribe:state.subscribe,run,uploaded,background(status:string){
+  async function remove(deviceId:string,spaceId:string,keyVersion:number){
+    if(busy||disposed||!api.remove)return;
+    if(view.spaceId!==spaceId||view.keyVersion!==keyVersion){view={...view,status:'stale'};publish();return;}
+    busy=true;operation++;publish();
+    try{
+      await api.remove(deviceId,spaceId,keyVersion);
+      view={...await api.run('status'),status:'rotationPending'};
+      publish();pendingStatus=undefined;
+      if(!disposed)view=await api.run('sync');
+    }catch(error){view={...view,status:typeof error==='string'?error:'storage'};}
+    finally{operation++;busy=false;publish();if(pendingStatus!==undefined&&!disposed)void run('status');}
+  }
+  return {subscribe:state.subscribe,run,uploaded,remove,background(status:string){
     if(disposed)return;pendingStatus=status;if(!busy)void run('status');
   },dispose(){disposed=true;pendingStatus=undefined;},async copy(id:string){
     if(disposed)return;

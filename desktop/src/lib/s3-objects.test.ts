@@ -6,6 +6,19 @@ import ts from 'typescript';
 import vector from '../../../protocol/test-vectors/s3/objects.json';
 import schema from '../../../protocol/s3/objects.schema.json';
 import scopeVector from '../../../protocol/test-vectors/s3/transfer-scope.json';
+import membershipVector from '../../../protocol/test-vectors/s3/membership.json';
+import membershipSchema from '../../../protocol/s3/membership.schema.json';
+
+type Member = typeof membershipVector.owner;
+type Roster = typeof membershipVector.membership;
+type MemberStore={read():Promise<string|null>;compareAndSet(old:string|null,next:string):Promise<void>};
+type MemberTransport={get(path:string):Promise<{wire:string;etag:string}|null>;put(path:string,wire:string,etag:string|null):Promise<void>};
+type MembershipService={
+  open(wire:string,space:string,version:number,owner:Member):Promise<Roster>;
+  cached(s:MemberStore,space:string,version:number,owner:Member,local:Member):Promise<Member[]>;
+  refresh(t:MemberTransport,s:MemberStore,space:string,version:number,owner:Member,local:Member):Promise<Member[]>;
+};
+
 type Header = typeof vector.event.header;
 type Sealed = typeof vector.event;
 type Event = typeof vector.eventData;
@@ -390,5 +403,68 @@ describe('actual ArkTS chunked native journal contract',()=>{
     for(const bad of ['null','[]','{"journalChunks":1,"token":"../bad","count":1,"length":1}']){
       f.values.set('synthetic-journal',bad);await expect(j.read()).rejects.toBeDefined();
     }
+  });
+});
+
+type MembershipModule={S3MembershipService:new(c:typeof crypto)=>MembershipService;membershipCanonical(v:Roster):string;membershipAdvance(next:Roster,old:Roster|null):void;membershipPeers(v:Roster,local:Member):Member[]};
+const membership=load<MembershipModule>('../harmony/entry/src/main/ets/services/relay/S3Membership.ets');
+const roster=membershipVector.membership,owner=membershipVector.owner;
+const memberService=()=>new membership.S3MembershipService(crypto);
+function membershipFixture(){
+  let raw:string|null=null,remote:string|null=null,fail=false;
+  const store:MemberStore={read:async()=>raw,compareAndSet:async(old,next)=>{if(fail)throw new Error('storage');if(raw!==old)throw new Error('stale');raw=next;}};
+  const transport:MemberTransport={get:async()=>remote===null?null:{wire:remote,etag:'"version"'},put:async()=>{throw new Error('unexpected PUT');}};
+  return {store,transport,set:(v:Roster|null)=>{remote=v===null?null:wire(v);},fail:(v:boolean)=>{fail=v;},refresh:()=>memberService().refresh(transport,store,roster.spaceId,1,owner,roster.members[1])};
+}
+describe('S3 owner-signed membership / actual ArkTS and Rust shared vectors',()=>{
+  it('uses identical canonical bytes, schema fields and independent signature',async()=>{
+    expect(Object.keys(roster)).toEqual(membershipSchema.required);
+    expect(membership.membershipCanonical(roster)).toBe(membershipVector.canonical);
+    expect(await crypto.sign(membershipVector.seed,membershipVector.canonical)).toBe(roster.signature);
+    expect(await memberService().open(wire(roster),roster.spaceId,1,owner)).toEqual(roster);
+  });
+  it('allows all five devices to verify one another without trusting object-declared keys',async()=>{
+    const v=membershipVector.five;const verified=await memberService().open(wire(v),v.spaceId,1,owner);
+    for(let sender=0;sender<5;sender++){
+      const from=v.members[sender];
+      const h={...vector.event.header,spaceId:v.spaceId,deviceId:from.deviceId};
+      nonce=vector.event.nonce;
+      const sealed=await p.sealEvent(h,'synthetic member text',0,root,Buffer.alloc(32,sender+7).toString('base64url'));
+      for(const to of v.members.filter(m=>m.deviceId!==from.deviceId)){
+        const peers=membership.membershipPeers(verified,to);expect(peers).toHaveLength(4);
+        const pinned=peers.find(m=>m.deviceId===from.deviceId)!;
+        expect(core.eventText((await p.openEvent(wire(sealed),{...context(sealed),identity:pinned.identity},root,now)).data)).toBe('synthetic member text');
+      }
+    }
+  });
+  it('rejects tampering, wrong owner/epoch and unknown version',async()=>{
+    const service=memberService();const bad=structuredClone(roster);bad.members[1].identity=membershipVector.five.members[4].identity;
+    await expect(service.open(wire(bad),roster.spaceId,1,owner)).rejects.toThrow('identity');
+    await expect(service.open(wire(roster),roster.spaceId,2,owner)).rejects.toThrow('target');
+    await expect(service.open(wire(roster),roster.spaceId,1,roster.members[1])).rejects.toThrow('target');
+    await expect(service.open(wire({...roster,version:2}),roster.spaceId,1,owner)).rejects.toThrow('version');
+  });
+  it('rejects duplicate IDs/keys, extra fields and more than five members',async()=>{
+    for(const bad of [null,[],{...roster,extra:true},{...roster,members:[...roster.members,roster.members[0]]},
+      {...roster,members:roster.members.map(m=>({...m,identity:owner.identity}))},{...membershipVector.five,members:[...membershipVector.five.members,owner]}]){
+      await expect(memberService().open(wire(bad),roster.spaceId,1,owner)).rejects.toBeDefined();
+    }
+  });
+  it('rejects rollback, revision forks and removal without key rotation',()=>{
+    expect(()=>membership.membershipAdvance(roster,membershipVector.five)).toThrow('rollback');
+    expect(()=>membership.membershipAdvance({...membershipVector.five,revision:1},roster)).toThrow('rollback');
+    expect(()=>membership.membershipAdvance({...roster,revision:3,members:roster.members.slice(0,2)},roster)).toThrow('rotationRequired');
+  });
+  it('retains old-coordinator compatibility only before a signed roster is observed',async()=>{
+    const f=membershipFixture();expect(await f.refresh()).toEqual([owner]);f.set(roster);
+    expect(await f.refresh()).toEqual([roster.members[0],roster.members[2]]);f.set(null);
+    await expect(f.refresh()).rejects.toThrow('membershipMissing');
+    expect(await memberService().cached(f.store,roster.spaceId,1,owner,roster.members[1])).toHaveLength(2);
+  });
+  it('recovers failed persistence and pins revisions across service restarts',async()=>{
+    const f=membershipFixture();f.set(roster);f.fail(true);await expect(f.refresh()).rejects.toThrow('storage');expect(await f.store.read()).toBeNull();
+    f.fail(false);await f.refresh();f.set(membershipVector.five);expect(await f.refresh()).toHaveLength(4);
+    f.set(roster);await expect(f.refresh()).rejects.toThrow('rollback');
+    expect(await memberService().cached(f.store,roster.spaceId,1,owner,roster.members[1])).toHaveLength(4);
   });
 });

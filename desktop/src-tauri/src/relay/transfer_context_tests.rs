@@ -64,6 +64,136 @@ fn fixture() -> (
     .unwrap();
     (db, vault, local, owner, now)
 }
+
+#[tokio::test]
+async fn removing_full_space_member_rotates_frees_slot_and_delivers_only_to_survivors() {
+    use crate::relay::{
+        membership_runtime,
+        rotation::{KeyPacket, Registration},
+        rotation_runtime,
+    };
+    use crate::sync::relay_transfer::{Download, ObjectTransport};
+    use std::cell::RefCell;
+    #[derive(Default)]
+    struct Network(RefCell<HashMap<String, String>>);
+    impl ObjectTransport for Network {
+        async fn get(&self, path: &str) -> bootstrap::JoinResult<Option<Download>> {
+            Ok(self.0.borrow().get(path).map(|wire| Download {
+                wire: wire.clone(),
+                etag: "\"v1\"".into(),
+            }))
+        }
+        async fn put(
+            &self,
+            path: &str,
+            wire: &str,
+            etag: Option<&str>,
+        ) -> bootstrap::JoinResult<()> {
+            assert_eq!(etag.is_some(), self.0.borrow().contains_key(path));
+            self.0.borrow_mut().insert(path.into(), wire.into());
+            Ok(())
+        }
+    }
+    let (db, mut vault, local, old_invite, now) = fixture();
+    let c = restore(&db, &vault, &local).unwrap().unwrap();
+    let mut members = Vec::new();
+    for i in 1..=4u8 {
+        let peer = TrustedPeer {
+            device_id: format!("00000000-0000-4000-8000-{i:012}"),
+            identity: encode_base64url(&Ed25519Identity::from_seed([i; 32]).public_key()),
+        };
+        remember_approved(&db, &c.scope, peer.clone()).unwrap();
+        members.push(peer);
+    }
+    let extra = TrustedPeer {
+        device_id: "00000000-0000-4000-8000-000000000099".into(),
+        identity: encode_base64url(&Ed25519Identity::from_seed([99; 32]).public_key()),
+    };
+    assert_eq!(
+        remember_approved(&db, &c.scope, extra.clone()),
+        Err("capacity")
+    );
+    let network = Network::default();
+    membership_runtime::sync(&db, &c, &network).await.unwrap();
+    rotation_runtime::rotate_local(&db, &c, &local, &members[0].device_id, &mut vault).unwrap();
+    assert_eq!(c.ensure_current(&db), Err("stale"));
+    let next = restore(&db, &vault, &local).unwrap().unwrap();
+    assert_eq!(next.scope.key_version, 2);
+    assert_eq!(next.scope.space_id, c.scope.space_id);
+    assert_ne!(*next.root, *c.root);
+    assert_eq!(next.peers.len(), 3);
+    assert!(!next.peers.contains(&members[0]));
+    assert_eq!(peers(&db, &c.scope).unwrap().len(), 4); // Old encrypted journal scope remains separate.
+    let (_, grant, generation) = crate::relay::owner_space::grant(&db, &mut vault, &local).unwrap();
+    assert_eq!(grant.key_version, 2);
+    assert_eq!(grant.space_key, encode_base64url(next.root.as_ref()));
+    assert_eq!(generation, 2);
+    let (request, binding) = request(&old_invite, now + 1, 99, extra.device_id.clone());
+    assert_eq!(
+        old_invite
+            .prepare_delivery(&request, &binding, generation, &db, || now + 2)
+            .err(),
+        Some("stale")
+    );
+    remember_approved(&db, &next.scope, extra).unwrap();
+    // Owner publishes even when every survivor is offline and has no recovery registration yet.
+    membership_runtime::sync(&db, &next, &network)
+        .await
+        .unwrap();
+    let head: crate::relay::membership::Membership = serde_json::from_str(
+        network
+            .0
+            .borrow()
+            .get(&format!("spaces/{}/head.json", next.scope.space_id))
+            .unwrap(),
+    )
+    .unwrap();
+    let secret = X25519Secret::from_private_key([55; 32]);
+    let request = Registration {
+        version: 1,
+        space_id: head.space_id.clone(),
+        key_version: 2,
+        device_id: members[1].device_id.clone(),
+        recipient_key: encode_base64url(&secret.public_key()),
+        signature: String::new(),
+    }
+    .sign(&Ed25519Identity::from_seed([2; 32]))
+    .unwrap();
+    network.0.borrow_mut().insert(
+        request.path().unwrap(),
+        serde_json::to_string(&request).unwrap(),
+    );
+    membership_runtime::sync(&db, &next, &network)
+        .await
+        .unwrap();
+    let path = format!(
+        "spaces/{}/v2/keys/{}/{}.json",
+        head.space_id, request.device_id, request.recipient_key
+    );
+    let first = network.0.borrow().get(&path).unwrap().clone();
+    let packet = KeyPacket::verify(&first, &head, &next.owner().unwrap(), &request).unwrap();
+    assert_eq!(*packet.open(&secret).unwrap(), *next.root);
+    membership_runtime::sync(&db, &next, &network)
+        .await
+        .unwrap();
+    assert_eq!(network.0.borrow().get(&path), Some(&first));
+    assert!(!network
+        .0
+        .borrow()
+        .keys()
+        .any(|p| p.contains(&format!("v2/keys/{}/", members[0].device_id))));
+    assert!(
+        rotation_runtime::rotate_local(&db, &c, &local, &members[0].device_id, &mut vault).is_err()
+    );
+    assert_eq!(
+        restore(&db, &vault, &local)
+            .unwrap()
+            .unwrap()
+            .scope
+            .key_version,
+        2
+    );
+}
 fn request(
     owner: &OwnerEnrollment,
     now: u64,
@@ -94,6 +224,56 @@ fn request(
     .unwrap();
     let binding = owner.confirmation(&r, now).unwrap().1;
     (r, binding)
+}
+
+#[test]
+fn rotation_storage_failure_never_releases_a_slot_or_selects_an_unverified_root() {
+    let (db, mut vault, local, _, _) = fixture();
+    let c = restore(&db, &vault, &local).unwrap().unwrap();
+    let peer = TrustedPeer {
+        device_id: uuid::Uuid::new_v4().to_string(),
+        identity: encode_base64url(&Ed25519Identity::from_seed([92; 32]).public_key()),
+    };
+    remember_approved(&db, &c.scope, peer.clone()).unwrap();
+    let old = db.read().unwrap();
+    let secrets = vault.0.len();
+    db.execute_batch("CREATE TRIGGER reject_rotation BEFORE UPDATE ON app_metadata WHEN NEW.key='s3_relay_owner_v1' BEGIN SELECT RAISE(ABORT,'test'); END;").unwrap();
+    assert_eq!(
+        crate::relay::rotation_runtime::rotate_local(&db, &c, &local, &peer.device_id, &mut vault),
+        Err("storage")
+    );
+    assert_eq!(db.read().unwrap(), old);
+    assert_eq!(vault.0.len(), secrets);
+    let restored = restore(&db, &vault, &local).unwrap().unwrap();
+    assert_eq!(restored.scope.key_version, 1);
+    assert_eq!(*restored.root, *c.root);
+    assert!(restored.peers.contains(&peer));
+    db.execute_batch("DROP TRIGGER reject_rotation;").unwrap();
+    // A provider that acknowledges a write but returns wrong bytes must not advance the epoch.
+    struct WrongReadback<'a>(&'a mut Vault);
+    impl SecretBytesStore for WrongReadback<'_> {
+        fn load_secret(&self, k: &str) -> Result<Option<Vec<u8>>, SecretStoreError> {
+            Ok(self.0 .0.get(k).map(|_| vec![0; 32]))
+        }
+        fn save_secret(&mut self, k: &str, v: &[u8]) -> Result<(), SecretStoreError> {
+            self.0.save_secret(k, v)
+        }
+        fn delete_secret(&mut self, k: &str) -> Result<(), SecretStoreError> {
+            self.0.delete_secret(k)
+        }
+    }
+    assert_eq!(
+        crate::relay::rotation_runtime::rotate_local(
+            &db,
+            &c,
+            &local,
+            &peer.device_id,
+            &mut WrongReadback(&mut vault)
+        ),
+        Err("spaceKey")
+    );
+    assert_eq!(db.read().unwrap(), old);
+    assert_eq!(vault.0.len(), secrets);
 }
 #[test]
 fn captured_text_is_encrypted_and_durable_without_network_or_history() {
@@ -437,4 +617,116 @@ fn joining_client_recovers_owner_identity_and_key_after_import() {
         bootstrap::fixed::<32>(&grant.space_key).unwrap()
     );
     assert_eq!(context.namespace, "f80d772f-64c7-8f73-a62a-7ff6458f823c");
+    // In-place upgrade: an owner-signed roster adds another enrolled peer, without re-importing keys.
+    let extra = TrustedPeer {
+        device_id: "00000000-0000-4000-8000-000000000099".into(),
+        identity: encode_base64url(&Ed25519Identity::from_seed([44; 32]).public_key()),
+    };
+    let mut members = vec![
+        TrustedPeer {
+            device_id: invitation.owner_id.clone(),
+            identity: invitation.owner_identity.clone(),
+        },
+        TrustedPeer {
+            device_id: local.device_id.clone(),
+            identity: local.identity_public_key.clone(),
+        },
+        extra.clone(),
+    ];
+    members.sort_by(|a, b| a.device_id.cmp(&b.device_id));
+    let roster = crate::relay::membership::Membership {
+        version: 1,
+        space_id: invitation.space_id.clone(),
+        key_version: grant.key_version,
+        owner_id: invitation.owner_id.clone(),
+        revision: 1,
+        members,
+        signature: String::new(),
+    }
+    .sign(&Ed25519Identity::from_seed(
+        bootstrap::fixed(v["keys"]["ownerSeed"].as_str().unwrap()).unwrap(),
+    ))
+    .unwrap();
+    let key = format!("s3_membership_v1:{}", context.namespace);
+    db.execute(
+        "INSERT INTO app_metadata(key,value,updated_at) VALUES (?1,?2,0)",
+        rusqlite::params![key, serde_json::to_string(&roster).unwrap()],
+    )
+    .unwrap();
+    let restored = restore(&db, &vault, &local).unwrap().unwrap();
+    assert_eq!(restored.peers.len(), 2);
+    assert!(restored.peers.contains(&extra));
+    assert!(restored.current_peers(&db).unwrap() == restored.peers);
+    assert_eq!(*restored.root, *context.root);
+    let mut corrupted = roster;
+    corrupted.revision = 2;
+    db.execute(
+        "UPDATE app_metadata SET value=?1 WHERE key=?2",
+        rusqlite::params![serde_json::to_string(&corrupted).unwrap(), key],
+    )
+    .unwrap();
+    assert_eq!(restore(&db, &vault, &local).err(), Some("identity"));
+}
+
+#[tokio::test]
+async fn owner_membership_migrates_local_approvals_and_retries_exact_pending_version() {
+    use crate::sync::relay_transfer::{Download, ObjectTransport};
+    use std::cell::RefCell;
+    #[derive(Default)]
+    struct Network {
+        wire: RefCell<HashMap<String, String>>,
+        fail: RefCell<bool>,
+        puts: RefCell<usize>,
+    }
+    impl ObjectTransport for Network {
+        async fn get(&self, path: &str) -> JoinResult<Option<Download>> {
+            Ok(self.wire.borrow().get(path).map(|wire| Download {
+                wire: wire.clone(),
+                etag: "\"old\"".into(),
+            }))
+        }
+        async fn put(&self, path: &str, wire: &str, _: Option<&str>) -> JoinResult<()> {
+            if *self.fail.borrow() {
+                return Err("network");
+            }
+            self.wire.borrow_mut().insert(path.into(), wire.into());
+            *self.puts.borrow_mut() += 1;
+            Ok(())
+        }
+    }
+    let (db, vault, local, _, _) = fixture();
+    let c = restore(&db, &vault, &local).unwrap().unwrap();
+    let peer = TrustedPeer {
+        device_id: uuid::Uuid::new_v4().to_string(),
+        identity: encode_base64url(&Ed25519Identity::from_seed([71; 32]).public_key()),
+    };
+    remember_approved(&db, &c.scope, peer).unwrap();
+    let n = Network::default();
+    *n.fail.borrow_mut() = true;
+    assert_eq!(
+        crate::relay::membership_runtime::sync(&db, &c, &n).await,
+        Err("network")
+    );
+    let key = format!("s3_membership_v1:{}", c.namespace);
+    let pending: String = db
+        .query_row("SELECT value FROM app_metadata WHERE key=?1", [&key], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    *n.fail.borrow_mut() = false;
+    crate::relay::membership_runtime::sync(&db, &c, &n)
+        .await
+        .unwrap();
+    assert_eq!(
+        n.wire
+            .borrow()
+            .get(&format!("spaces/{}/head.json", c.scope.space_id)),
+        Some(&pending)
+    );
+    let restored = restore(&db, &vault, &local).unwrap().unwrap();
+    crate::relay::membership_runtime::sync(&db, &restored, &n)
+        .await
+        .unwrap();
+    assert_eq!(*n.puts.borrow(), 2);
+    assert_eq!(restored.peers.len(), 1);
 }

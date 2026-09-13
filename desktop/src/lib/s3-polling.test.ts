@@ -13,6 +13,16 @@ const ok=(fingerprint='one'):Result=>({status:'synced',fingerprint});
 afterEach(()=>vi.useRealTimers());
 
 describe('S3 automatic receive/retry policy',()=>{
+  it('notifies mounted views when only the roster changes, including same-count replacements',async()=>{
+    const fingerprint=exports.memberFingerprint as (members:{deviceId:string;local:boolean;owner:boolean}[])=>string;
+    const owner={deviceId:'owner',local:false,owner:true},self={deviceId:'self',local:true,owner:false},old={deviceId:'old',local:false,owner:false};
+    expect(fingerprint([owner,self,old])).toBe(fingerprint([old,self,owner]));
+    expect(fingerprint([owner,self,old])).not.toBe(fingerprint([owner,self,{...old,deviceId:'new'}]));
+    vi.useFakeTimers();let members=[owner,self,old];
+    const changed=vi.fn(),runner=new RunnerClass(async()=>ok(fingerprint(members)),changed);
+    runner.setForeground(true);await vi.advanceTimersByTimeAsync(0);expect(changed).toHaveBeenCalledTimes(1);
+    members=[owner,self];await vi.advanceTimersByTimeAsync(3100);expect(changed).toHaveBeenCalledTimes(2);runner.dispose();
+  });
   it('reports durable outbox progress before LIST/ACK, never after a failed upload',async()=>{
     class JoinError extends Error {constructor(readonly code:string){super(code);}}
     const module:Record<string,unknown>={};let pending=1;
@@ -22,7 +32,7 @@ describe('S3 automatic receive/retry policy',()=>{
     const ServiceClass=module.S3ManualService as new(context:object,active:()=>boolean)=>{sync(n:unknown,policy:unknown,uploaded:(pending:number)=>void):Promise<void>};
     const service=new ServiceClass({},()=>true);const progress=vi.fn();let rejectList!:(error:Error)=>void;
     const upload=vi.fn(async()=>false).mockImplementationOnce(async()=>{pending=0;return true;});
-    const pass={store:{},check:vi.fn(async()=>{}),service:{uploadOne:upload},
+    const pass={store:{},refreshMembers:vi.fn(async()=>{}),check:vi.fn(async()=>{}),service:{uploadOne:upload},
       context:{scope:{config:{prefix:'eggclip/'},spaceId:'synthetic',keyVersion:1},peers:[{deviceId:'peer',identity:'synthetic'}]},
       client:{listPrefix:vi.fn(()=>new Promise<never>((_r,reject)=>rejectList=reject))}};
     const running=service.sync(pass,{autoReceiveEnabled:true,historyEnabled:true},progress);
@@ -33,6 +43,8 @@ describe('S3 automatic receive/retry policy',()=>{
     await expect(service.sync(pass,{autoReceiveEnabled:true},progress)).rejects.toMatchObject({code:'network'});expect(progress).not.toHaveBeenCalled();
     upload.mockResolvedValueOnce(true);pass.check.mockRejectedValueOnce(new JoinError('stale'));
     await expect(service.sync(pass,{autoReceiveEnabled:true},progress)).rejects.toMatchObject({code:'stale'});expect(progress).not.toHaveBeenCalled();
+    upload.mockClear();pass.refreshMembers.mockRejectedValueOnce(new JoinError('rollback'));
+    await expect(service.sync(pass,{autoReceiveEnabled:true},progress)).rejects.toMatchObject({code:'rollback'});expect(upload).not.toHaveBeenCalled();
   });
   it('matches the same vectors as Rust for idle slowdown, jitter and capped backoff',()=>{
     const vectors=JSON.parse(readFileSync('../protocol/test-vectors/s3/polling.json','utf8')) as {status:string;changed:boolean;jitter:number;delay:number}[][];

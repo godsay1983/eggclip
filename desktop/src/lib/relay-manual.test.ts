@@ -5,6 +5,22 @@ import type { RelayManualView } from './api/relay-manual';
 
 const view=(status='ready'):RelayManualView=>({configured:true,status,pending:0,received:[]});
 describe('explicit S3 application controls',()=>{
+  it('removes only the confirmed epoch, refreshes released slots and synchronizes without copying',async()=>{
+    let epoch=1;
+    const api={run:vi.fn(async()=>({...view(),spaceId:'space',keyVersion:epoch})),copy:vi.fn(async()=>{}),remove:vi.fn(async()=>{epoch++;})};
+    const store=createRelayManualStore(api);await store.run('status');
+    await store.remove('old-device','space',1);
+    expect(api.remove).toHaveBeenCalledWith('old-device','space',1);expect(get(store).view.keyVersion).toBe(2);
+    expect(api.run).toHaveBeenCalledWith('sync');expect(api.copy).not.toHaveBeenCalled();
+    await store.remove('old-device','space',1);expect(api.remove).toHaveBeenCalledTimes(1);expect(get(store).view.status).toBe('stale');
+    store.dispose();await store.remove('another','space',2);expect(api.remove).toHaveBeenCalledTimes(1);
+  });
+  it('retains the old list when removal cannot safely save a new key',async()=>{
+    const api={run:vi.fn(async()=>({...view(),spaceId:'space',keyVersion:1})),copy:vi.fn(async()=>{}),remove:vi.fn(async()=>{throw 'spaceKey';})};
+    const store=createRelayManualStore(api);await store.run('status');await store.remove('old-device','space',1);
+    expect(get(store).view.keyVersion).toBe(1);expect(get(store).view.status).toBe('spaceKey');expect(get(store).busy).toBe(false);
+    expect(api.run).toHaveBeenCalledTimes(1);
+  });
   it('refreshes a committed count without waiting for a slow receive pass and preserves it on later failure',async()=>{
     let finish!:(value:RelayManualView)=>void;
     const api={run:vi.fn(async(action:string)=>{

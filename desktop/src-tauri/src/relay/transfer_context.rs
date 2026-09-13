@@ -63,7 +63,7 @@ impl TransferScope {
         Ok(uuid::Uuid::from_bytes(bytes).to_string())
     }
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TrustedPeer {
     pub device_id: String,
@@ -154,6 +154,22 @@ pub struct TransferContext {
     settings_raw: String,
 }
 impl TransferContext {
+    pub(super) fn owner(&self) -> JoinResult<TrustedPeer> {
+        let record = settings::decode(Some(&self.settings_raw))?;
+        Ok(match record.joined_space {
+            Some(j) => TrustedPeer {
+                device_id: j.owner_id,
+                identity: j.owner_identity,
+            },
+            None => TrustedPeer {
+                device_id: self.scope.device_id.clone(),
+                identity: self.scope.identity.clone(),
+            },
+        })
+    }
+    pub(super) fn current_peers(&self, db: &Connection) -> JoinResult<Vec<TrustedPeer>> {
+        super::membership_runtime::cached_peers(db, &self.scope, &self.owner()?)
+    }
     pub fn ensure_current(&self, db: &impl RelayMetadata) -> JoinResult<()> {
         if db.read()?.as_deref() != Some(&self.settings_raw) {
             return Err("stale");
@@ -191,7 +207,7 @@ pub fn restore(
             )
         } else {
             let owner = super::owner_space::restore(db, &config, local)?.ok_or("notJoined")?;
-            (owner.space_id, 1, owner.key_ref, None)
+            (owner.space_id, owner.key_version, owner.key_ref, None)
         };
     let scope = TransferScope {
         config,
@@ -202,7 +218,7 @@ pub fn restore(
     };
     let namespace = scope.namespace()?;
     let peers = match remote {
-        Some(peer) => vec![peer],
+        Some(peer) => super::membership_runtime::cached_peers(db, &scope, &peer)?,
         None => peers(db, &scope)?,
     };
     let credentials = settings::credentials(&record, vault)?;

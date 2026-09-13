@@ -9,7 +9,8 @@ export class S3Polling {
       base=this.idle>=3?30000:2500;
     } else if(status==='disabled'||status==='notJoined'||status==='paused') {
       this.failures=0;this.idle=0;base=30000;
-    } else if(status!=='busy' && status!=='stale') {
+    } else if(status==='keyPending') {base=5000;
+    } else if(status!=='busy' && status!=='stale' && status!=='membershipPending' && status!=='keyUpdated') {
       this.idle=0;this.failures=Math.min(this.failures+1,5);
       base=Math.min(5000*Math.pow(2,this.failures-1),60000);
     }
@@ -18,6 +19,10 @@ export class S3Polling {
 }
 
 export interface S3PollResult {status:string; fingerprint:string;}
+export interface PollMember {deviceId:string;local:boolean;owner:boolean;}
+export function memberFingerprint(members:PollMember[]):string {
+  return members.map((p:PollMember)=>`${p.deviceId}:${p.local?1:0}:${p.owner?1:0}`).sort().join(',');
+}
 
 // One in-flight pass across pause/resume. Each pass gets its own epoch guard.
 export class S3PollingRunner {

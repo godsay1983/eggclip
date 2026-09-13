@@ -20,7 +20,7 @@ use crate::{
 use rusqlite::Connection;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
-static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub(super) static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 pub async fn copy_received(app: AppHandle, id: String) -> JoinResult<()> {
     let current = act(app.clone(), "status".into()).await?;
@@ -41,6 +41,16 @@ pub struct ManualView {
     pub status: String,
     pub pending: usize,
     pub received: Vec<ReceivedText>,
+    pub members: Vec<MemberView>,
+    pub space_id: String,
+    pub key_version: u32,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemberView {
+    pub device_id: String,
+    pub local: bool,
+    pub owner: bool,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -146,7 +156,7 @@ pub async fn act(app: AppHandle, action: String) -> JoinResult<ManualView> {
 }
 async fn run(app: &AppHandle, action: &str) -> JoinResult<ManualView> {
     let mut db = settings::database(app)?;
-    let context = {
+    let mut context = {
         let _lock = settings::SETTINGS_LOCK.lock().map_err(|_| "storage")?;
         let mut vault = platform_secret_store();
         let local =
@@ -203,6 +213,24 @@ async fn run(app: &AppHandle, action: &str) -> JoinResult<ManualView> {
     if action == "status" {
         return view(&db, &context, "ready", &policy);
     }
+    {
+        let network = GuardedTransport {
+            base: NativeTransport {
+                client: client(&context)?,
+                prefix: context.scope.config.prefix.clone(),
+            },
+            db: &db,
+            context: &context,
+            policy: &policy,
+        };
+        tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            super::membership_runtime::sync(&db, &context, &network),
+        )
+        .await
+        .map_err(|_| "network")??;
+    }
+    context.peers = context.current_peers(&db)?;
     sync(app, &db, &context, &policy).await
 }
 
@@ -547,6 +575,25 @@ pub(super) fn view(
         status: status.into(),
         pending: state.outbox.len(),
         received,
+        members: {
+            let owner = c.owner()?;
+            let mut peers = c.peers.clone();
+            peers.push(transfer_context::TrustedPeer {
+                device_id: c.scope.device_id.clone(),
+                identity: c.scope.identity.clone(),
+            });
+            peers.sort_by(|a, b| a.device_id.cmp(&b.device_id));
+            peers
+                .into_iter()
+                .map(|p| MemberView {
+                    local: p.device_id == c.scope.device_id,
+                    owner: p.device_id == owner.device_id,
+                    device_id: p.device_id,
+                })
+                .collect()
+        },
+        space_id: c.scope.space_id.clone(),
+        key_version: c.scope.key_version,
     })
 }
 

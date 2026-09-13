@@ -169,8 +169,7 @@ impl Session {
             .map_err(|_| "storage")?;
         c.ensure_current(&*tx)?;
         capture::ensure(&tx, &self.snapshot)?;
-        if serde_json::to_string(&super::transfer_context::peers(&tx, &c.scope)?)
-            .map_err(|_| "storage")?
+        if serde_json::to_string(&c.current_peers(&tx)?).map_err(|_| "storage")?
             != serde_json::to_string(&c.peers).map_err(|_| "storage")?
         {
             return Err("stale");

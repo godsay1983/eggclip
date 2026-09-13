@@ -1,5 +1,5 @@
 import { S3ManualStore } from '../store/S3ManualStore';
-import { S3ManualView, S3ReceivedText, emptyS3ManualView } from '../services/sync/S3ManualService';
+import { S3ManualView, S3ReceivedText, S3MemberView, emptyS3ManualView } from '../services/sync/S3ManualService';
 import { EggClipColors } from '../theme/Colors';
 import { APP_FOREGROUND_STORAGE_KEY } from '../utils/AppLifecycle';
 
@@ -10,6 +10,7 @@ export struct S3ManualCard {
   @State private view:S3ManualView=emptyS3ManualView();
   @State private busy:boolean=false;
   @State private expanded:boolean=false;
+  @State private membersExpanded:boolean=false;
   @StorageLink(APP_FOREGROUND_STORAGE_KEY) @Watch('foregroundChanged') private foreground:boolean=false;
   aboutToAppear():void{
     this.active=true;
@@ -33,11 +34,23 @@ export struct S3ManualCard {
         Text(this.text('notice')).fontSize(12).lineHeight(19).fontColor(EggClipColors.textSecondary)
         Text(this.text(this.view.status)).fontSize(13).fontColor(EggClipColors.textSecondary)
         Text(`${this.text('pending')} ${this.view.pending}`).fontSize(12).fontColor(EggClipColors.textSecondary)
+        if(this.view.members.length>0){
+          Button(`${this.text('members')} · ${this.view.members.length}/5`).fontSize(13)
+            .fontColor(EggClipColors.textPrimary).backgroundColor(EggClipColors.controlBackground)
+            .onClick(()=>{this.membersExpanded=!this.membersExpanded;})
+          if(this.membersExpanded){
+            ForEach(this.view.members,(member:S3MemberView)=>{
+              Text(`${this.text(member.local?'this_device':member.owner?'space_owner':'member')} · #${member.deviceId.slice(-8)}`)
+                .fontSize(12).fontColor(EggClipColors.textSecondary)
+            },(member:S3MemberView)=>member.deviceId)
+            Text(this.text('member_notice')).fontSize(12).lineHeight(19).fontColor(EggClipColors.textSecondary)
+          }
+        }
         Text(this.text('send')).fontSize(13).fontColor(EggClipColors.textPrimary)
         Flex({wrap:FlexWrap.Wrap}){
           Row(){
             PasteButton({text:PasteDescription.PASTE,buttonType:ButtonType.Capsule})
-              .height(42).fontSize(14).enabled(!this.busy && this.foreground && this.view.configured)
+              .height(42).fontSize(14).enabled(!this.busy && this.foreground && this.view.configured && !['revoked','keyPending','membershipPending'].includes(this.view.status))
               .onClick((_event:ClickEvent,result:PasteButtonOnClickResult)=>{if(result===PasteButtonOnClickResult.SUCCESS)this.store?.run('send');})
           }.margin({right:8,bottom:8})
           Button(this.text('sync')).height(42).fontSize(14).margin({right:8,bottom:8})

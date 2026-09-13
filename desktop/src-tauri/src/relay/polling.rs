@@ -24,7 +24,8 @@ impl Polling {
                 *self = Self::default();
                 30_000
             }
-            "busy" | "stale" => 2_500,
+            "busy" | "stale" | "membershipPending" | "keyUpdated" => 2_500,
+            "keyPending" => 5_000,
             _ => {
                 self.idle = 0;
                 self.failures = (self.failures + 1).min(5);

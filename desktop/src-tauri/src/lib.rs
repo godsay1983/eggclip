@@ -107,6 +107,7 @@ pub fn run() {
             commands::load_s3_settings,
             commands::s3_enrollment_action,
             commands::s3_manual_action,
+            commands::remove_s3_member,
             commands::copy_s3_received_text,
             commands::save_s3_settings,
             commands::disable_s3_settings,

@@ -4,7 +4,7 @@ import ts from 'typescript';
 
 type Header={objectId:string;deviceId:string;createdAt:number;expiresAt:number};
 type Row={id:string;text:string;direction:string;delivery:string};
-type View={pending:number;received:Row[]};
+type View={pending:number;received:Row[];status:string;members:{deviceId:string;local:boolean;owner:boolean}[]};
 type Journal={history:string[];latest:string|null;outbox:{event:string}[]};
 const now=Date.now();
 const event=(id:string,deviceId:string,createdAt=now,expiresAt=now+100000)=>JSON.stringify({header:{objectId:id,deviceId,createdAt,expiresAt}});
@@ -21,11 +21,22 @@ function fixture(state:Journal){
   };
   const openEvent=vi.fn(async(_wire:string,_context:unknown)=>({data:{}}));
   const native={context:{scope:{deviceId:'local',identity:'local-pinned',spaceId:'space',keyVersion:1},
-    peers:[{deviceId:'peer',identity:'peer-pinned'}],rootRef:'reference'},store:{},protocol:{openEvent},check:vi.fn(async()=>{})};
-  return {openEvent,read:(historyEnabled=true,historyLimit=50)=>new Service({},()=>true).view(native,'network',{historyEnabled,historyLimit,retentionDays:7})};
+    peers:[{deviceId:'peer',identity:'peer-pinned'}],owner:()=>({deviceId:'peer',identity:'peer-pinned'}),rootRef:'reference'},store:{},protocol:{openEvent},check:vi.fn(async()=>{}),
+    readMembers:vi.fn(async()=>({members:[{deviceId:'peer',identity:'peer-pinned'},{deviceId:'local',identity:'local-pinned'}],status:'ready'}))};
+  return {openEvent,native,read:(historyEnabled=true,historyLimit=50,status='network')=>new Service({},()=>true).view(native,status,{historyEnabled,historyLimit,retentionDays:7})};
 }
 
 describe('Harmony unified S3 record view',()=>{
+  it('refreshes member display independently of the decryption epoch and retains revoked state on local reads',async()=>{
+    const f=fixture({history:[],latest:null,outbox:[]});
+    f.native.readMembers.mockResolvedValue({members:[{deviceId:'peer',identity:'peer-pinned'}],status:'revoked'});
+    const v=await f.read(true,50,'ready');expect(v.status).toBe('revoked');
+    expect(v.members).toEqual([{deviceId:'peer',local:false,owner:true}]);
+    expect(f.native.context.peers).toEqual([{deviceId:'peer',identity:'peer-pinned'}]);
+    f.native.readMembers.mockResolvedValue({members:[{deviceId:'peer',identity:'peer-pinned'},{deviceId:'local',identity:'local-pinned'}],status:'keyPending'});
+    expect((await f.read(true,50,'ready')).status).toBe('keyPending');
+    expect((await f.read(true,50,'recoveryKey')).status).toBe('recoveryKey');
+  });
   it('shows both directions with pinned identities and distinguishes pending, uploaded and expired',async()=>{
     const uploaded=event('uploaded','local'),pending=event('pending','local'),remote=event('remote','peer');
     const expired=event('expired','local',now-200000,now-1);

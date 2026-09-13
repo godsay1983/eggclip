@@ -7,6 +7,19 @@ import { util } from '@kit.ArkTS';
 import { S3ChunkedJournal, JournalRows } from '../../services/sync/S3ChunkedJournal';
 export interface JournalSettingCondition { key:string; value:string|null; }
 
+// Small signed roster, using the same settings-bound CAS transaction as the journal manifest.
+export class S3MembershipRdbRepository implements JournalStore {
+  private rows:RdbJournalRows;private key:string;
+  constructor(context:common.Context,namespace:string,check:()=>Promise<void>,conditions:JournalSettingCondition[],head:boolean=false){
+    if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(namespace))throw new JoinError('invalid');
+    this.key=`${head?'s3_head_v1':'s3_membership_v1'}:${namespace}`;this.rows=new RdbJournalRows(context,check,conditions);
+  }
+  read():Promise<string|null>{return this.rows.read(this.key);}
+  async compareAndSet(old:string|null,next:string):Promise<void>{
+    if(next.length>4096)throw new JoinError('capacity');await this.rows.compareAndSet(this.key,old,next);
+  }
+}
+
 export class S3JournalRdbRepository implements JournalStore {
   private journal:S3ChunkedJournal;
   constructor(context:common.Context,namespace:string,check:()=>Promise<void>=async()=>{},conditions:JournalSettingCondition[]=[]) {

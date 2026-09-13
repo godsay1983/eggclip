@@ -22,7 +22,7 @@ export class S3ManualStore {
       return {id:v.id,text:v.text,createdAt:v.createdAt,deviceId:v.deviceId,direction:v.direction,
         delivery:v.id===id && v.direction==='sent'?'uploaded':v.delivery};
     });
-    this.view={configured:this.view.configured,status:pending===0?'uploaded':'uploading',pending,received:records};
+    this.view={configured:this.view.configured,status:pending===0?'uploaded':'uploading',pending,received:records,members:this.view.members};
     this.publish();
   }
   private readonly transferListener=(status:string):void=>{
@@ -60,7 +60,7 @@ export class S3ManualStore {
       const next=await this.service.run(action,text,uploaded);
       if(this.disposed || revision!==this.revision)return;
       this.view=next;
-      if(action==='status' && this.view.configured && this.transferStatus!=='')this.view.status=this.transferStatus;
+      if(action==='status' && this.view.configured && this.transferStatus!=='' && this.view.status==='ready')this.view.status=this.transferStatus;
       this.transferStatus='';this.publish();
       if(action==='send' && this.view.status==='queued'){
         enqueued=true;
@@ -73,7 +73,7 @@ export class S3ManualStore {
       // A background pass is already draining the durable queue; enqueue succeeded.
       if(status==='busy' && enqueued)return;
       if(status==='stale' || status==='notJoined' || status==='identity')this.view=emptyS3ManualView(status);
-      else this.view={configured:this.view.configured,status,pending:this.view.pending,received:this.view.received};
+      else this.view={configured:this.view.configured,status,pending:this.view.pending,received:this.view.received,members:this.view.members};
     }
     finally{
       this.busy=false;this.publish();

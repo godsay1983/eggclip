@@ -14,8 +14,9 @@ import { decodeRelaySettings } from '../relay/S3SettingsService';
 
 // Keep the existing bridge field name; entries now include both directions.
 export interface S3ReceivedText { id:string; text:string; createdAt:number; deviceId:string; direction:string; delivery:string; }
-export interface S3ManualView { configured:boolean; status:string; pending:number; received:S3ReceivedText[]; }
-export function emptyS3ManualView(status:string='ready'):S3ManualView{return {configured:false,status,pending:0,received:[]};}
+export interface S3MemberView {deviceId:string;local:boolean;owner:boolean;}
+export interface S3ManualView { configured:boolean; status:string; pending:number; received:S3ReceivedText[]; members:S3MemberView[]; }
+export function emptyS3ManualView(status:string='ready'):S3ManualView{return {configured:false,status,pending:0,received:[],members:[]};}
 
 // A bounded explicit or scheduled pass. It never reads or writes the system clipboard.
 export class S3ManualService {
@@ -55,6 +56,8 @@ export class S3ManualService {
     await updateJournal(native.store,async(s:Journal)=>retainReceived(s,policy.historyEnabled?policy.historyLimit:0,
       policy.retentionDays>0?Date.now()-policy.retentionDays*86400000:0));
     if(action==='send'){
+      const membership=await native.readMembers();
+      if(membership.status!=='ready')throw new JoinError(membership.status);
       if(text.includes('eggclip-s3://join/'))throw new JoinError('clipboard');
       const now=Date.now(),seq=await identityRepo.allocateOriginSeq(now),scope=native.context.scope;
       const event=await native.protocol.sealEvent({relayVersion:1,kind:'event',spaceId:scope.spaceId,keyVersion:scope.keyVersion,
@@ -67,11 +70,17 @@ export class S3ManualService {
     let status='ready';
     if(action==='sync'){
       try{await this.sync(native,policy,uploaded);status='synced';}
-      catch(e){if(e instanceof JoinError && e.code==='stale')throw e;status=e instanceof JoinError || e instanceof S3Error?e.code:'network';}
+      catch(e){
+        if(e instanceof JoinError && e.code==='keyUpdated'){
+          const refreshed=await this.perform('status','',uploaded);refreshed.status='keyUpdated';return refreshed;
+        }
+        if(e instanceof JoinError && e.code==='stale')throw e;status=e instanceof JoinError || e instanceof S3Error?e.code:'network';
+      }
     }
     return this.view(native,status,policy);
   }
   private async sync(n:NativeTransfer,policy:AppSettings,uploaded:(pending:number,id:string,retain:boolean)=>void):Promise<void>{
+    await n.refreshMembers();
     for(let i=0;i<8;i++){
       const task=(await loadJournal(n.store)).state.outbox[0];
       if(!await n.service.uploadOne(Date.now()))break;
@@ -126,7 +135,11 @@ export class S3ManualService {
     received.sort((a:S3ReceivedText,b:S3ReceivedText)=>b.createdAt-a.createdAt || b.deviceId.localeCompare(a.deviceId) || b.id.localeCompare(a.id));
     await n.check();
     let retained=0;const limit=policy.historyEnabled?Math.max(1,policy.historyLimit):1;
-    return {configured:true,status,pending:state.outbox.length,received:received.filter((v:S3ReceivedText)=>{
+    const snapshot=await n.readMembers();
+    const owner=n.context.owner();const members:S3MemberView[]=snapshot.members.map((p):S3MemberView=>({deviceId:p.deviceId,local:p.deviceId===n.context.scope.deviceId,owner:p.deviceId===owner.deviceId}));
+    members.sort((a:S3MemberView,b:S3MemberView)=>a.deviceId<b.deviceId?-1:a.deviceId>b.deviceId?1:0);
+    if(snapshot.status!=='ready' && ['ready','synced','queued','keyUpdated'].includes(status))status=snapshot.status;
+    return {configured:true,status,pending:state.outbox.length,members,received:received.filter((v:S3ReceivedText)=>{
       if(v.delivery==='pending' || v.delivery==='expired')return true;
       retained++;return retained<=limit;
     })};

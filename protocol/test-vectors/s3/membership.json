@@ -1,0 +1,60 @@
+{
+  "seed": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+  "owner": {
+    "deviceId": "00000000-0000-4000-8000-000000000001",
+    "identity": "6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw"
+  },
+  "membership": {
+    "version": 1,
+    "spaceId": "11111111-1111-4111-8111-111111111111",
+    "keyVersion": 1,
+    "ownerId": "00000000-0000-4000-8000-000000000001",
+    "revision": 1,
+    "members": [
+      {
+        "deviceId": "00000000-0000-4000-8000-000000000001",
+        "identity": "6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw"
+      },
+      {
+        "deviceId": "00000000-0000-4000-8000-000000000002",
+        "identity": "E5j2LG0aRXxRumpLXz29L2n8qTIWIY3ImX5Ba9F9k8o"
+      },
+      {
+        "deviceId": "00000000-0000-4000-8000-000000000003",
+        "identity": "_RckOFqgx1tk-3jNYC-h2ZH96_drE8WO1wLqyDXp9hg"
+      }
+    ],
+    "signature": "MCpmNdrx70iK0LHb0JUQLGc66G5bwlMapjjlLByjMyCePXbP77rp9lgnm_21zBoRrXCZkIXzWgzBemwp-YixDg"
+  },
+  "five": {
+    "version": 1,
+    "spaceId": "11111111-1111-4111-8111-111111111111",
+    "keyVersion": 1,
+    "ownerId": "00000000-0000-4000-8000-000000000001",
+    "revision": 2,
+    "members": [
+      {
+        "deviceId": "00000000-0000-4000-8000-000000000001",
+        "identity": "6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw"
+      },
+      {
+        "deviceId": "00000000-0000-4000-8000-000000000002",
+        "identity": "E5j2LG0aRXxRumpLXz29L2n8qTIWIY3ImX5Ba9F9k8o"
+      },
+      {
+        "deviceId": "00000000-0000-4000-8000-000000000003",
+        "identity": "_RckOFqgx1tk-3jNYC-h2ZH96_drE8WO1wLqyDXp9hg"
+      },
+      {
+        "deviceId": "00000000-0000-4000-8000-000000000004",
+        "identity": "Q6cucUQBdi32a2jCbfvfJoKq7J8kdOykYT5CSg-6_Tw"
+      },
+      {
+        "deviceId": "00000000-0000-4000-8000-000000000005",
+        "identity": "Zr5-Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo"
+      }
+    ],
+    "signature": "0P5faa5SybSMdEGtEfzYjRCZmTzAuk2RNfeyhSdOcxmsdbJPfKD-vjiEel0FFThnDhuW_gkY1jzGf_oyg3zUCA"
+  },
+  "canonical": "[\"eggclip-relay-members-v1\",\"11111111-1111-4111-8111-111111111111\",1,\"00000000-0000-4000-8000-000000000001\",1,[[\"00000000-0000-4000-8000-000000000001\",\"6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw\"],[\"00000000-0000-4000-8000-000000000002\",\"E5j2LG0aRXxRumpLXz29L2n8qTIWIY3ImX5Ba9F9k8o\"],[\"00000000-0000-4000-8000-000000000003\",\"_RckOFqgx1tk-3jNYC-h2ZH96_drE8WO1wLqyDXp9hg\"]]]"
+}

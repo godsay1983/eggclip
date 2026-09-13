@@ -1,5 +1,7 @@
 # S3-06 transfer engine — implementation status
 
+S3-08 now adds [owner-signed membership distribution](MEMBERSHIP.md) before each transfer pass. Upgraded enrolled peers can authenticate one another without routing through the owner. This does not complete rotation, revocation, key recovery or cloud cleanup.
+
 Updated: 2026-09-13. **S3-06/07 transfer and automatic policy implementation is complete.** Desktop copies enqueue automatically in S3 mode; Windows live reception can apply automatically only after catch-up. Harmony stays foreground-only with PasteButton sending and explicit copy. Saving settings/enrolling alone never publishes existing clipboard content. Real device/service acceptance remains S3-10. Wire schema and encryption are unchanged.
 
 ## Implemented service boundary

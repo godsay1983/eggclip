@@ -37,6 +37,11 @@ export class S3TransferContext {
   async ensureCurrent(metadata:S3SettingsMetadata):Promise<void> {
     if (await metadata.read()!==this.settingsRaw) throw new JoinError('stale');
   }
+  owner():TrustedPeer {
+    const joined=decodeRelaySettings(this.settingsRaw).joinedSpace;
+    if(joined===undefined)throw new JoinError('notJoined');
+    return {deviceId:joined.ownerId,identity:joined.ownerIdentity};
+  }
 }
 
 export class S3TransferContextService {
