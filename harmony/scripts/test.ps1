@@ -16,7 +16,16 @@ try {
   if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
   }
+  # Hvigor may exit 0 even when Hypium reports assertion failures.
+  $resultPath = Join-Path $projectRoot 'entry\.test\default\intermediates\test\coverage_data\test_result.txt'
+  if (-not (Test-Path -LiteralPath $resultPath)) {
+    throw 'Hypium result file is missing; BUILD SUCCESSFUL is not test evidence.'
+  }
+  $results = @(Get-Content -LiteralPath $resultPath | Where-Object { $_ -match '^result=' })
+  if ($results.Count -eq 0 -or @($results | Where-Object { $_ -ne 'result=Success' }).Count -gt 0) {
+    throw 'Hypium reported failed or incomplete tests. Inspect the local test report.'
+  }
+  Write-Host "Hypium assertions passed: $($results.Count)"
 } finally {
   Pop-Location
 }
-

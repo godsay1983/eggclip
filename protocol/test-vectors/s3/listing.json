@@ -1,0 +1,17 @@
+[
+  { "name": "empty", "xml": "<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>", "previous": null, "keys": [], "token": null, "ok": true },
+  { "name": "page", "xml": "<?xml version=\"1.0\"?><ListBucketResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><IsTruncated>true</IsTruncated><Contents><Key>eggclip/a.json</Key><Size>2</Size><ETag>&quot;a&quot;</ETag></Contents><NextContinuationToken>a+/=&amp;b</NextContinuationToken></ListBucketResult>", "previous": null, "keys": ["eggclip/a.json"], "token": "a+/=&b", "ok": true },
+  { "name": "missing-token", "xml": "<ListBucketResult><IsTruncated>true</IsTruncated></ListBucketResult>", "previous": null, "ok": false },
+  { "name": "repeated-token", "xml": "<ListBucketResult><IsTruncated>true</IsTruncated><NextContinuationToken>abc</NextContinuationToken></ListBucketResult>", "previous": "abc", "ok": false },
+  { "name": "outside-prefix", "xml": "<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>todo/a</Key></Contents></ListBucketResult>", "previous": null, "ok": false },
+  { "name": "traversal", "xml": "<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>eggclip/../a</Key></Contents></ListBucketResult>", "previous": null, "ok": false },
+  { "name": "malformed", "xml": "<ListBucketResult><IsTruncated>false</IsTruncated>", "previous": null, "ok": false },
+  { "name": "wrong-root", "xml": "<Other><IsTruncated>false</IsTruncated><ListBucketResult/></Other>", "previous": null, "ok": false },
+  { "name": "second-root", "xml": "<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult><Other/>", "previous": null, "ok": false },
+  { "name": "duplicate-key", "xml": "<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>eggclip/a</Key></Contents><Contents><Key>eggclip/a</Key></Contents></ListBucketResult>", "previous": null, "ok": false },
+  { "name": "missing-key", "xml": "<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Size>2</Size></Contents></ListBucketResult>", "previous": null, "ok": false },
+  { "name": "duplicate-field", "xml": "<ListBucketResult><IsTruncated>false</IsTruncated><IsTruncated>true</IsTruncated></ListBucketResult>", "previous": null, "ok": false },
+  { "name": "doctype", "xml": "<!DOCTYPE a [<!ENTITY x SYSTEM 'file:///not-a-real-file'>]><ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>", "previous": null, "ok": false },
+  { "name": "invalid-boolean", "xml": "<ListBucketResult><IsTruncated>other</IsTruncated></ListBucketResult>", "previous": null, "ok": false },
+  { "name": "unexpected-token", "xml": "<ListBucketResult><IsTruncated>false</IsTruncated><NextContinuationToken>x</NextContinuationToken></ListBucketResult>", "previous": null, "ok": false }
+]

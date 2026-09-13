@@ -1,4 +1,7 @@
-//! S3 relay configuration contract; transport is added in the next milestone.
+//! Optional S3 relay infrastructure, not connected to clipboard scheduling yet.
+
+pub mod client;
+pub mod signing;
 
 use serde::{Deserialize, Serialize};
 

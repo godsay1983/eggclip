@@ -1,6 +1,8 @@
 # S3 relay configuration contract
 
-Only configuration v1 is implemented here. Encrypted object, membership, bootstrap and ACK wire contracts are pending S3-04/S3-05. Do not upload WebSocket frames or plaintext using this configuration module.
+Configuration v1 and transport infrastructure are implemented here. Encrypted object, membership, bootstrap and ACK wire contracts are pending S3-04/S3-05. Do not upload WebSocket frames or plaintext using this module.
+
+S3-02 transport/signing APIs and isolated-test boundaries are described in [TRANSPORT.md](TRANSPORT.md); they do not enable application cloud sync yet.
 
 `config.schema.json` validates structure; both native implementations also enforce semantic rules. Inputs are canonical: do not silently trim whitespace or normalize a path before signing. A settings form can explicitly sanitize user edits before validation.
 

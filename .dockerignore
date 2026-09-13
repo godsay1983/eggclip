@@ -15,6 +15,9 @@
 !harmony/entry/src/main/ets/
 !harmony/entry/src/main/ets/models/
 !harmony/entry/src/main/ets/models/S3RelayConfig.ets
+!harmony/entry/src/main/ets/services/
+!harmony/entry/src/main/ets/services/relay/
+!harmony/entry/src/main/ets/services/relay/*.ets
 
 desktop/node_modules/
 desktop/.svelte-kit/
