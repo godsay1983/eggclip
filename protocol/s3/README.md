@@ -1,6 +1,6 @@
 # S3 relay configuration contract
 
-Configuration v1 and transport infrastructure are implemented here. The enrollment crypto contract and approval ledger are described in [BOOTSTRAP.md](BOOTSTRAP.md); end-to-end enrollment is still pending S3-04. Encrypted events, membership and ACK contracts remain pending. Do not upload WebSocket frames or plaintext using this module.
+Configuration, transport and invitation enrollment are implemented here; see [BOOTSTRAP.md](BOOTSTRAP.md). [OBJECTS.md](OBJECTS.md) defines the S3-05 encrypted event, paged index and ACK format, shared vectors and known-rollback checks. Upload/download transactions, scheduling and membership management remain S3-06/07/08 work. Do not upload WebSocket frames or plaintext using this module.
 
 S3-02 transport/signing APIs and isolated-test boundaries are described in [TRANSPORT.md](TRANSPORT.md); they do not enable application cloud sync yet.
 

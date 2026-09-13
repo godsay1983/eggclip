@@ -1,0 +1,78 @@
+{
+  "root": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+  "seed": "CwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCws",
+  "identity": "Zr5-Myx6RTMyvZ0Kf32wVfXF7xoGraZtmLOftoEMRzo",
+  "text": "EggClip 向量 🙂\nline 2\u0000",
+  "eventData": {
+    "contentType": "text/plain",
+    "textBase64": "RWdnQ2xpcCDlkJHph48g8J-ZggpsaW5lIDIA",
+    "contentMac": "hsvGhxOieS_hZLFalcGf930VcDuIC9AnVfQjQQkSbUs",
+    "hlcWall": 1789257600000,
+    "hlcCounter": 3
+  },
+  "indexData": {
+    "entries": [
+      {
+        "seq": 2,
+        "eventId": "33333333-3333-4333-8333-333333333333",
+        "createdAt": 1789257600000,
+        "expiresAt": 1789344000000
+      }
+    ]
+  },
+  "ackData": {
+    "fromSeq": 1,
+    "throughSeq": 2
+  },
+  "event": {
+    "header": {
+      "relayVersion": 1,
+      "kind": "event",
+      "spaceId": "11111111-1111-4111-8111-111111111111",
+      "keyVersion": 1,
+      "deviceId": "22222222-2222-4222-8222-222222222222",
+      "objectId": "33333333-3333-4333-8333-333333333333",
+      "revision": 2,
+      "createdAt": 1789257600000,
+      "expiresAt": 1789344000000
+    },
+    "nonce": "AQEBAQEBAQEBAQEB",
+    "body": "U8R8iSYEl-YBWOQwnVVqQZu3KB9j0bBoWb9AmfvmfZPuy-14dUqtriCeNScvCXY5L7hLpNzvejkBpL_TJyQraqT3-uEoNiguxV0YgJ7IkWuuHbv1lXh7RupjsZ-T4rHAAv8o6giL1taaZW_Uq0mUObCTIkEa0azkqIx-Kb49fzrFrw-_NI-RXMSzEELXGvbGfjbARvL3axxfHWjckD7i2IN9t2fenmueMeMOaEHIovr7Ig",
+    "tag": "5iRNM3SLp8DPklI8x7mH3w",
+    "signature": "D1_IkVEYoHdoHpFM3GI56A8WFtjITemq4oluGkNZjr6WeqDJx--QZku2AXI-bnrD9qVUZjUqtnMoMJyKElLiCg"
+  },
+  "index": {
+    "header": {
+      "relayVersion": 1,
+      "kind": "index",
+      "spaceId": "11111111-1111-4111-8111-111111111111",
+      "keyVersion": 1,
+      "deviceId": "22222222-2222-4222-8222-222222222222",
+      "objectId": "0",
+      "revision": 4,
+      "createdAt": 1789257600000,
+      "expiresAt": 1789344000000
+    },
+    "nonce": "AgICAgICAgICAgIC",
+    "body": "E0e8VahiAwpy1y702HUJj7BpBhfjQF0LvIBgHuM0Bom1j4isms1ITkC1YXNN0l4BN3k-cNdNxkt0uiVuBd5zBMAYpWGX23J2buZBbHok-L2AhKOljdFMmXMnr2pnp3-QYUM7-CKDl8ZOb_6ly0w-lnwxpLxFiFLCz9hG1A",
+    "tag": "HrB0GZvFtHWUIe7FQIyH1A",
+    "signature": "lbJjQTE6BmD8EoPDIfSxPeEAejlVd13crFVUZV0GjlEzkEPFtOBWTxJcnHthYGHjHXVJjXvt4vvOHj9uLP6ICA"
+  },
+  "ack": {
+    "header": {
+      "relayVersion": 1,
+      "kind": "ack",
+      "spaceId": "11111111-1111-4111-8111-111111111111",
+      "keyVersion": 1,
+      "deviceId": "22222222-2222-4222-8222-222222222222",
+      "objectId": "44444444-4444-4444-8444-444444444444",
+      "revision": 5,
+      "createdAt": 1789257600000,
+      "expiresAt": 1789344000000
+    },
+    "nonce": "AwMDAwMDAwMDAwMD",
+    "body": "_PjC1QkYso_DhY1gLTXY5R-1Wd2bOsdmgotcfg",
+    "tag": "SCbtjP-ta-hKQZjoW3UIUg",
+    "signature": "KriIwaoO9eHPRBbI3XTuLlbjZdriDiRdw5EIWQ_eJCVbWxHz4A6KwYHQo87wP_DSPT1cg89NPD0MvZTDsbFcBw"
+  }
+}

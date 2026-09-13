@@ -7,6 +7,7 @@ pub mod client;
 pub mod enrollment;
 pub mod enrollment_runtime;
 pub mod joined;
+pub mod objects;
 mod owner_space;
 pub mod settings;
 pub mod signing;

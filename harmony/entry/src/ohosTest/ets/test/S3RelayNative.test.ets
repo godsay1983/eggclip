@@ -11,10 +11,34 @@ import { S3BootstrapLedger } from '../../../main/ets/services/relay/S3BootstrapL
 import { S3BootstrapProtocol } from '../../../main/ets/services/relay/S3BootstrapProtocol';
 import { S3EnrollmentNativeFactory } from '../../../main/ets/services/relay/S3EnrollmentNativeFactory';
 import { S3SpaceKeyHuksVault } from '../../../main/ets/services/relay/S3SpaceKeyHuksVault';
+import { S3ObjectNativeCrypto } from '../../../main/ets/services/relay/S3ObjectNativeCrypto';
+import { S3ObjectProtocol, ObjectContext, parseObject, eventText } from '../../../main/ets/services/relay/S3ObjectProtocol';
+import { S3_OBJECT_EVENT, S3_OBJECT_INDEX, S3_OBJECT_ACK, S3_OBJECT_IDENTITY } from './S3ObjectVector';
 
 // Requires a Harmony device runtime. Local Test SDK stubs return empty digests.
 export default function s3RelayNativeTest() {
   describe('S3RelayNative', () => {
+    it('s3_object_vectors_decrypt_with_non_exportable_huks_root', 0, async () => {
+      const ref = `huks://eggclip/space-key/${util.generateRandomUUID(false)}/v1`;
+      const vault = new S3SpaceKeyHuksVault(); const root = new Uint8Array(32); root.fill(7);
+      try {
+        await vault.write(ref,root);
+        const protocol = new S3ObjectProtocol(new S3ObjectNativeCrypto());
+        for (const wire of [S3_OBJECT_EVENT,S3_OBJECT_INDEX,S3_OBJECT_ACK]) {
+          const h = parseObject(wire).header;
+          const context: ObjectContext = { kind:h.kind,spaceId:h.spaceId,keyVersion:h.keyVersion,
+            deviceId:h.deviceId,objectId:h.objectId,identity:S3_OBJECT_IDENTITY };
+          if (h.kind === 'event') {
+            const opened = await protocol.openEvent(wire,context,ref,h.createdAt);
+            expect(eventText(opened.data)).assertEqual('EggClip 向量 🙂\nline 2\u0000');
+          } else if (h.kind === 'index') {
+            expect((await protocol.openIndex(wire,context,ref,h.createdAt)).data.entries[0].seq).assertEqual(2);
+          } else {
+            expect((await protocol.openAck(wire,context,ref,h.createdAt,0,2)).data.throughSeq).assertEqual(2);
+          }
+        }
+      } finally { root.fill(0); await vault.remove(ref); }
+    });
     it('joined_space_huks_readback_and_restart_reject_wrong_or_missing_key', 0, async () => {
       const ref = `huks://eggclip/space-key/${util.generateRandomUUID(false)}/v1`;
       const vault = new S3SpaceKeyHuksVault();

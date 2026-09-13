@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://eggclip.local/protocol/s3/objects.schema.json",
+  "title": "EggClip S3 sealed object v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["header", "nonce", "body", "tag", "signature"],
+  "properties": {
+    "header": { "$ref": "#/$defs/header" },
+    "nonce": { "type": "string", "pattern": "^[A-Za-z0-9_-]{16}$" },
+    "body": { "type": "string", "minLength": 2, "maxLength": 480000, "pattern": "^[A-Za-z0-9_-]+$" },
+    "tag": { "type": "string", "pattern": "^[A-Za-z0-9_-]{22}$" },
+    "signature": { "type": "string", "pattern": "^[A-Za-z0-9_-]{86}$" }
+  },
+  "$defs": {
+    "uuid": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
+    "seq": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+    "created": { "type": "integer", "minimum": 1, "maximum": 253402214399000 },
+    "expires": { "type": "integer", "minimum": 86400001, "maximum": 253402300799000 },
+    "header": {
+      "type": "object", "additionalProperties": false,
+      "required": ["relayVersion", "kind", "spaceId", "keyVersion", "deviceId", "objectId", "revision", "createdAt", "expiresAt"],
+      "properties": {
+        "relayVersion": { "const": 1 },
+        "kind": { "enum": ["event", "index", "ack"] },
+        "spaceId": { "$ref": "#/$defs/uuid" },
+        "keyVersion": { "type": "integer", "minimum": 1, "maximum": 4294967295 },
+        "deviceId": { "$ref": "#/$defs/uuid" },
+        "objectId": { "type": "string" },
+        "revision": { "$ref": "#/$defs/seq" },
+        "createdAt": { "$ref": "#/$defs/created" },
+        "expiresAt": { "$ref": "#/$defs/expires" }
+      },
+      "allOf": [{
+        "if": { "properties": { "kind": { "const": "index" } } },
+        "then": { "properties": { "objectId": { "pattern": "^(0|[1-9][0-9]{0,13})$" } } },
+        "else": { "properties": { "objectId": { "$ref": "#/$defs/uuid" } } }
+      }]
+    },
+    "eventData": {
+      "type": "object", "additionalProperties": false,
+      "required": ["contentType", "textBase64", "contentMac", "hlcWall", "hlcCounter"],
+      "properties": {
+        "contentType": { "const": "text/plain" },
+        "textBase64": { "type": "string", "minLength": 2, "maxLength": 349526, "pattern": "^[A-Za-z0-9_-]+$" },
+        "contentMac": { "type": "string", "pattern": "^[A-Za-z0-9_-]{43}$" },
+        "hlcWall": { "$ref": "#/$defs/created" },
+        "hlcCounter": { "type": "integer", "minimum": 0, "maximum": 4294967295 }
+      }
+    },
+    "indexEntry": {
+      "type": "object", "additionalProperties": false,
+      "required": ["seq", "eventId", "createdAt", "expiresAt"],
+      "properties": {
+        "seq": { "$ref": "#/$defs/seq" },
+        "eventId": { "$ref": "#/$defs/uuid" },
+        "createdAt": { "$ref": "#/$defs/created" },
+        "expiresAt": { "$ref": "#/$defs/expires" }
+      }
+    },
+    "indexData": {
+      "type": "object", "additionalProperties": false, "required": ["entries"],
+      "properties": { "entries": { "type": "array", "maxItems": 128, "items": { "$ref": "#/$defs/indexEntry" } } }
+    },
+    "ackData": {
+      "type": "object", "additionalProperties": false, "required": ["fromSeq", "throughSeq"],
+      "properties": { "fromSeq": { "$ref": "#/$defs/seq" }, "throughSeq": { "$ref": "#/$defs/seq" } }
+    }
+  }
+}
