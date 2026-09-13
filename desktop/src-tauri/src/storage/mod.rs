@@ -2,6 +2,7 @@ use std::{path::Path, time::Duration};
 
 use rusqlite::{params, Connection, OptionalExtension};
 
+pub mod relay_bootstrap;
 pub mod relay_settings;
 pub mod repositories;
 

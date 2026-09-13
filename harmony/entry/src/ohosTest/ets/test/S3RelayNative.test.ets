@@ -3,10 +3,47 @@ import { S3NativeCrypto, S3NativeListParser } from '../../../main/ets/services/r
 import { S3Signer, ascii, hex } from '../../../main/ets/services/relay/S3Protocol';
 import { util } from '@kit.ArkTS';
 import { S3CredentialAssetStore } from '../../../main/ets/services/relay/S3CredentialAssetStore';
+import { S3BootstrapNativeCrypto } from '../../../main/ets/services/relay/S3BootstrapNativeCrypto';
+import { abilityDelegatorRegistry } from '@kit.TestKit';
+import { S3BootstrapRdbRepository } from '../../../main/ets/data/repositories/S3BootstrapRdbRepository';
+import { Database } from '../../../main/ets/data/db/Database';
+import { S3BootstrapLedger } from '../../../main/ets/services/relay/S3BootstrapLedger';
+import { S3BootstrapProtocol } from '../../../main/ets/services/relay/S3BootstrapProtocol';
 
 // Requires a Harmony device runtime. Local Test SDK stubs return empty digests.
 export default function s3RelayNativeTest() {
   describe('S3RelayNative', () => {
+    it('bootstrap_rdb_compare_and_set_preserves_the_winner', 0, async () => {
+      const context = abilityDelegatorRegistry.getAbilityDelegator().getAppContext();
+      const store = new S3BootstrapRdbRepository(context);
+      const id = util.generateRandomUUID(false);
+      const pending = '{"version":1,"expiresAt":1789265100000,"generation":1,"state":"pending","binding":null,"response":null}';
+      try {
+        await store.compareAndSet(id, null, pending);
+        const gate = new S3BootstrapLedger(store, new S3BootstrapProtocol(new S3BootstrapNativeCrypto()), () => Date.now());
+        await gate.cancel(id);
+        let rejected: boolean = false;
+        try { await store.compareAndSet(id, pending, 'synthetic-approved'); }
+        catch (_) { rejected = true; }
+        expect(rejected).assertTrue();
+        const reopened = new S3BootstrapRdbRepository(context);
+        expect(await reopened.read(id)).assertEqual(pending.replace('pending', 'cancelled'));
+      } finally {
+        const db = await Database.getStore(context);
+        await db.executeSql('DELETE FROM app_metadata WHERE key=?', [`s3_bootstrap_owner_v1:${id}`]);
+      }
+    });
+    it('bootstrap_native_x25519_public_key_and_aes_roundtrip', 0, async () => {
+      const crypto = new S3BootstrapNativeCrypto();
+      // Synthetic scalar from protocol/test-vectors/s3/bootstrap.json, never a real device key.
+      const publicKey = await crypto.publicKey('QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVpbXF1eX2A');
+      expect(publicKey).assertEqual('ZLEBsdC-WocEvQePmJUAH8A-jp-VIvGI3RKNmEbUhGY');
+      const key = new Uint8Array(32); key.fill(7);
+      const nonce = '4eLj5OXm5-jp6uvs';
+      const cipher = await crypto.encrypt(key, nonce, 'synthetic-aad', 'synthetic-grant');
+      expect(await crypto.decrypt(key, nonce, 'synthetic-aad', cipher.body, cipher.tag)).assertEqual('synthetic-grant');
+      key.fill(0);
+    });
     it('stores_and_removes_a_unique_synthetic_asset_record', 0, async () => {
       const vault = new S3CredentialAssetStore();
       const reference = `eggclip.s3.${util.generateRandomUUID(false)}`;

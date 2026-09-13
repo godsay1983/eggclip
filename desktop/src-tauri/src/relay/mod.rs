@@ -1,5 +1,7 @@
 //! Optional S3 relay infrastructure, not connected to clipboard scheduling yet.
 
+pub mod bootstrap;
+pub mod bootstrap_ledger;
 pub mod client;
 pub mod settings;
 pub mod signing;

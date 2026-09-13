@@ -18,6 +18,8 @@
 !harmony/entry/src/main/ets/services/
 !harmony/entry/src/main/ets/services/relay/
 !harmony/entry/src/main/ets/services/relay/*.ets
+!harmony/entry/src/main/ets/services/crypto/
+!harmony/entry/src/main/ets/services/crypto/CryptoVectorService.ets
 
 desktop/node_modules/
 desktop/.svelte-kit/

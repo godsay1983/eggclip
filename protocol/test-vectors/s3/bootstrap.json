@@ -1,0 +1,56 @@
+{
+  "note": "Synthetic deterministic test material only; never use in production",
+  "keys": {
+    "ownerSeed": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+    "clientSeed": "ISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-P0A",
+    "ownerPrivate": "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVpbXF1eX2A",
+    "clientPrivate": "YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1-f4A"
+  },
+  "invitation": {
+    "version": 1,
+    "invitationId": "10000000-0000-4000-8000-000000000001",
+    "spaceId": "20000000-0000-4000-8000-000000000001",
+    "ownerId": "30000000-0000-4000-8000-000000000001",
+    "ownerIdentity": "ebVWLo_mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ",
+    "ownerEphemeral": "ZLEBsdC-WocEvQePmJUAH8A-jp-VIvGI3RKNmEbUhGY",
+    "createdAt": 1789264800000,
+    "expiresAt": 1789265100000,
+    "secret": "gYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6A",
+    "requestUrl": "https://s3.example.com/clip-test/eggclip/bootstrap/10000000-0000-4000-8000-000000000001/request?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=syntheticAK%2F20260913%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20260913T020000Z&X-Amz-Expires=300&X-Amz-SignedHeaders=host&X-Amz-Signature=9860e1cbed3bf3bd6966f9c0869da67c8d76af099fc48c1299b3d7a9d5d365a4",
+    "responseUrl": "https://s3.example.com/clip-test/eggclip/bootstrap/10000000-0000-4000-8000-000000000001/response?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=syntheticAK%2F20260913%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20260913T020000Z&X-Amz-Expires=300&X-Amz-SignedHeaders=host&X-Amz-Signature=4d0ceafc9e6faeeb967c9b49cfc751b1ff9163b49d64124e36902121b52cc2a0"
+  },
+  "request": {
+    "version": 1,
+    "invitationId": "10000000-0000-4000-8000-000000000001",
+    "clientId": "40000000-0000-4000-8000-000000000001",
+    "clientIdentity": "5_FioQvsVZr-oZXk3OhLaVaNXSywlj60RsBoXisX8vA",
+    "clientEphemeral": "JE_juWPomd0pW6_84kjTUw86mnR5ugYwAmgOv-etrUk",
+    "nonce": "oaKjpKWmp6ipqqusra6vsLGys7S1tre4ubq7vL2-v8A",
+    "signature": "qLWvG9PB6XRvTLEMVrgEoD3Vho2Xph_Pg2LXSkUos8iwP0P5GiujpHwvhGfWcsfv0OhxI0FVjSZsvBQ50cflDw",
+    "proof": "oN4vcwvLKvkKeNwRido52f301MZ3JHDM6fbRh1gYha0"
+  },
+  "grant": {
+    "config": {
+      "schemaVersion": 1,
+      "endpoint": "https://s3.example.com",
+      "region": "us-east-1",
+      "bucket": "clip-test",
+      "prefix": "eggclip/",
+      "pathStyle": true
+    },
+    "accessKey": "syntheticAK",
+    "secretKey": "syntheticSK",
+    "spaceKey": "wcLDxMXGx8jJysvMzc7P0NHS09TV1tfY2drb3N3e3-A",
+    "keyVersion": 1
+  },
+  "response": {
+    "version": 1,
+    "invitationId": "10000000-0000-4000-8000-000000000001",
+    "nonce": "4eLj5OXm5-jp6uvs",
+    "body": "9m9JDVNdmfVykXeoWQdlN8lKylonrPlqXn3AjxJGqZDl5oCgzBE84ZveME7JzyV8wcOCMn07SqjAm9ZhgjcG81XjtICaAWQlVtsl_7ckGO_P3vZro_Pzf8kVqQFn94Jidc73Cq1b646GWwCTcfhMzSMMfDExRjjJTowHEZxwx2fWxbV3sBrx7kxj7F0d95JetA-9GhyC-1jFZFOEjlAak9qwwhoHxlJ0-_G9Gq8Xsk4C5810PT9GbwP0uAD2J10Tgjs1hR7SvEWeMKM39F4NtmC1PK_rtKognCmDeDB1rToVumGaoZlWduFs4GyCu1gtvXSKnIeoQumqJmxEVlF4vcD-FjQi5UGoqRrUvPg",
+    "tag": "K_oOtsE8o7z80vLyyEDPrw",
+    "signature": "haYgYxR2T0iaBMiVi3-2nEJn_z0D9FIgklVqrKIlSSqcxR3tE9-yQEJXKLdFQQ6igspWjR5xcfvM6Xkk882qCQ"
+  },
+  "confirmationCode": "552601",
+  "binding": "U81qzXYO2MDA-8PzEoW8K58hf_xFIr1JWbc9JiAhXd8"
+}

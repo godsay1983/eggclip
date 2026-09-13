@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "EggClip S3 enrollment v1",
+  "description": "Internal enrollment messages; not a WebSocket v1 envelope. Apply BOOTSTRAP.md semantic checks in addition to this schema. Grant is encrypted plaintext, never QR or ordinary UI data.",
+  "oneOf": [{"$ref":"#/$defs/invitation"},{"$ref":"#/$defs/request"},{"$ref":"#/$defs/response"}],
+  "$defs": {
+    "id": {"type":"string","pattern":"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
+    "bytes32": {"type":"string","pattern":"^[A-Za-z0-9_-]{43}$"},
+    "signature": {"type":"string","pattern":"^[A-Za-z0-9_-]{86}$"},
+    "time": {"type":"integer","minimum":1,"maximum":253402300799000},
+    "url": {"type":"string","minLength":1,"maxLength":2048,"pattern":"^https://"},
+    "invitation": {
+      "type":"object","additionalProperties":false,
+      "required":["version","invitationId","spaceId","ownerId","ownerIdentity","ownerEphemeral","createdAt","expiresAt","secret","requestUrl","responseUrl"],
+      "properties": {
+        "version":{"const":1},"invitationId":{"$ref":"#/$defs/id"},"spaceId":{"$ref":"#/$defs/id"},"ownerId":{"$ref":"#/$defs/id"},
+        "ownerIdentity":{"$ref":"#/$defs/bytes32"},"ownerEphemeral":{"$ref":"#/$defs/bytes32"},"secret":{"$ref":"#/$defs/bytes32"},
+        "createdAt":{"$ref":"#/$defs/time"},"expiresAt":{"$ref":"#/$defs/time"},"requestUrl":{"$ref":"#/$defs/url"},"responseUrl":{"$ref":"#/$defs/url"}
+      }
+    },
+    "request": {
+      "type":"object","additionalProperties":false,
+      "required":["version","invitationId","clientId","clientIdentity","clientEphemeral","nonce","signature","proof"],
+      "properties": {
+        "version":{"const":1},"invitationId":{"$ref":"#/$defs/id"},"clientId":{"$ref":"#/$defs/id"},
+        "clientIdentity":{"$ref":"#/$defs/bytes32"},"clientEphemeral":{"$ref":"#/$defs/bytes32"},"nonce":{"$ref":"#/$defs/bytes32"},
+        "signature":{"$ref":"#/$defs/signature"},"proof":{"$ref":"#/$defs/bytes32"}
+      }
+    },
+    "response": {
+      "type":"object","additionalProperties":false,
+      "required":["version","invitationId","nonce","body","tag","signature"],
+      "properties": {
+        "version":{"const":1},"invitationId":{"$ref":"#/$defs/id"},"nonce":{"type":"string","pattern":"^[A-Za-z0-9_-]{16}$"},
+        "body":{"type":"string","maxLength":5500,"pattern":"^[A-Za-z0-9_-]*$"},"tag":{"type":"string","pattern":"^[A-Za-z0-9_-]{22}$"},
+        "signature":{"$ref":"#/$defs/signature"}
+      }
+    },
+    "grant": {
+      "type":"object","additionalProperties":false,
+      "required":["config","accessKey","secretKey","spaceKey","keyVersion"],
+      "properties": {
+        "config":{"$ref":"config.schema.json"},"accessKey":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,128}$"},
+        "secretKey":{"type":"string","minLength":1,"maxLength":256,"pattern":"^[!-~]+$"},
+        "spaceKey":{"$ref":"#/$defs/bytes32"},"keyVersion":{"type":"integer","minimum":1,"maximum":4294967295}
+      }
+    }
+  }
+}

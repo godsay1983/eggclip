@@ -83,7 +83,7 @@ impl S3Client {
         })
     }
 
-    fn target(&self, key: Option<&str>) -> Result<(String, String), RelayError> {
+    pub(crate) fn target(&self, key: Option<&str>) -> Result<(String, String), RelayError> {
         let authority = self.config.endpoint[8..]
             .trim_end_matches('/')
             .to_ascii_lowercase();
