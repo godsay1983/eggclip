@@ -1,6 +1,6 @@
 [package]
 name = "eggclip"
-version = "1.0.8"
+version = "1.1.0"
 description = "EggClip LAN clipboard desktop application"
 authors = ["EggClip Contributors"]
 edition = "2021"

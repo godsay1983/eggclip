@@ -19,7 +19,7 @@ const labels={
   pending:['待上传','Pending uploads'],received:['收发记录','Transfer records'],empty:['暂无 S3 收发记录','No S3 transfer records'],busy:['处理中…','Working…'],
   localSent:['本机发送','Sent from this device'],remoteReceived:['远端接收','Received from another device'],
   record_pending:['待上传','Pending upload'],record_uploaded:['已上传','Uploaded'],record_received:['已接收','Received'],record_expired:['已过期，未上传','Expired, not uploaded'],
-  ready:['已就绪','Ready'],notJoined:['请先在设置中启用 S3，并生成邀请或加入空间。','Enable S3 in settings and create an invitation or join a space first.'],
+  ready:['已就绪','Ready'],notJoined:['请在设置中配置 S3，或到设备页加入已有空间。','Configure S3 in Settings, or join an existing space in Devices.'],
   queued:['已保存待发送记录，正在同步…','Queued locally. Syncing…'],synced:['本轮同步完成；上传不等于对端已接收。','Sync pass complete. Upload does not mean another device has received it.'],
   uploading:['上传已确认，继续发送剩余内容…','Upload confirmed; sending remaining items…'],
   uploaded:['已上传到 S3，正在检查接收内容；不代表对端已接收。','Uploaded to S3. Checking received items; this is not a peer delivery receipt.'],

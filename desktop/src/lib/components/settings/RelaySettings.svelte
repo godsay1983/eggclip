@@ -2,7 +2,6 @@
   import { onMount } from 'svelte';
   import { effectiveLocale, text } from '$lib/i18n';
   import { createRelayStore } from '$lib/stores/relay';
-  import RelayEnrollment from './RelayEnrollment.svelte';
   const store = createRelayStore();
   let endpoint = '', region = '', bucket = '', prefix = 'eggclip/';
   let pathStyle = true, enabled = false, accessKey = '', secretKey = '';
@@ -53,18 +52,22 @@
   {#if $store.busy}<p role="status" class="metadata">{text($effectiveLocale, 'common.loading')}</p>
   {:else if $store.status !== 'idle'}<p role="status" class="metadata">{text($effectiveLocale, `relay.${$store.status}`)}</p>{/if}
   {#if $store.view === null || $store.status === 'stale'}<button type="button" disabled={$store.busy} on:click={() => store.load()}>{text($effectiveLocale, 'common.refresh')}</button>{/if}
-  <RelayEnrollment allowCreate={!dirty && !$store.busy && ($store.view?.credentialsConfigured ?? false)} changed={() => { void store.load(); }} />
 </details>
 
 <style>
-  .relay-settings { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border-color, #8883); }
+  .relay-settings { margin-top: 18px; padding: 16px; border: 1px solid var(--line); border-radius: 20px; background: var(--card); }
   summary { cursor: pointer; font-weight: 600; }
   fieldset { border: 0; padding: 0; margin: 0; min-width: 0; display: grid; gap: 12px; }
-  label { display: grid; gap: 6px; font-size: 12px; min-width: 0; }
-  input:not([type=checkbox]) { width: 100%; min-width: 0; box-sizing: border-box; }
+  label { display: grid; gap: 6px; font-size: 13px; min-width: 0; }
+  input:not([type=checkbox]) { width: 100%; min-width: 0; box-sizing: border-box; padding: 11px 13px; border: 1px solid var(--line); border-radius: 12px; background: var(--control); color: var(--text); font: inherit; font-size: 14px; }
+  input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--primary); flex-shrink: 0; }
+  input::placeholder { color: var(--muted); }
   .relay-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .relay-switch { display: flex; align-items: center; justify-content: space-between; }
   .relay-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-  .metadata { line-height: 1.6; }
+  button { min-height: 38px; border: 0; border-radius: 19px; padding: 8px 14px; background: var(--control); color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
+  button:disabled, input:disabled { opacity: .55; cursor: default; }
+  .relay-actions button[type=submit] { background: var(--primary); color: #302817; }
+  .metadata { line-height: 1.6; font-weight: 400; margin: 12px 0; color: var(--muted); }
   @media (max-width: 460px) { .relay-pair { grid-template-columns: 1fr; } }
 </style>

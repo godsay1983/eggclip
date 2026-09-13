@@ -13,6 +13,11 @@
 !harmony/entry/src/
 !harmony/entry/src/main/
 !harmony/entry/src/main/ets/
+!harmony/entry/src/main/ets/**
+!harmony/entry/src/ohosTest/
+!harmony/entry/src/ohosTest/ets/
+!harmony/entry/src/ohosTest/ets/test/
+!harmony/entry/src/ohosTest/ets/test/S3ObjectVector.ets
 !harmony/entry/src/main/ets/models/
 !harmony/entry/src/main/ets/models/S3RelayConfig.ets
 !harmony/entry/src/main/ets/services/

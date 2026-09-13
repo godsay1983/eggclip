@@ -11,6 +11,9 @@ export interface PairingScanResult {
 export class PairingScanService {
   async scanPairingInvitation(context: common.Context): Promise<PairingScanResult> {
     try {
+      if (!canIUse('SystemCapability.Multimedia.Scan.ScanBarcode')) {
+        return { ok: false, invitationText: '', message: uiMessage(UiMessageCode.SCAN_FAILED) };
+      }
       const result = await scanBarcode.startScanForResult(context, {
         scanTypes: [scanCore.ScanType.QR_CODE],
         enableMultiMode: false,

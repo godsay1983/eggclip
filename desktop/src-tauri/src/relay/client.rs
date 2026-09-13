@@ -243,6 +243,20 @@ impl S3Client {
         self.request("DELETE", Some(key), String::new(), vec![], Condition::None)
             .await
     }
+    pub async fn delete_matching(
+        &self,
+        key: &str,
+        etag: &str,
+    ) -> Result<RelayResponse, RelayError> {
+        self.request(
+            "DELETE",
+            Some(key),
+            String::new(),
+            vec![],
+            Condition::Match(etag.into()),
+        )
+        .await
+    }
     pub async fn list(&self, token: Option<&str>) -> Result<ListPage, RelayError> {
         self.list_prefix(&self.config.prefix, token).await
     }

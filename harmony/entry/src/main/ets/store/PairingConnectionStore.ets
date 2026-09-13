@@ -1,3 +1,4 @@
+import { syncModeState } from '../services/sync/SyncMode';
 import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
 import {
@@ -425,6 +426,7 @@ class PairingConnectionStore {
   }
 
   setForeground(foreground: boolean): void {
+    foreground=foreground && syncModeState.isLan();
     this.foreground = foreground;
     if (!foreground) {
       this.closingByUserOrLifecycle = true;
@@ -858,7 +860,7 @@ class PairingConnectionStore {
   }
 
   private async sendAuthenticatedBusinessFrame(messageType: MessageType, payload: JsonObject): Promise<boolean> {
-    if (this.state !== PairingConnectionState.AUTHENTICATED ||
+    if (!syncModeState.isLan() || this.state !== PairingConnectionState.AUTHENTICATED ||
       this.authenticatedTransportSession === null ||
       this.authenticatedTransportSession.isClosed()) {
       return false;
@@ -873,7 +875,7 @@ class PairingConnectionStore {
     }
     const sent = await this.transport.sendTextFrame(encoded.frame);
     if (!sent) {
-      this.authenticatedTransportSession.close();
+      this.authenticatedTransportSession?.close();
       this.syncReady = false;
     }
     return sent;

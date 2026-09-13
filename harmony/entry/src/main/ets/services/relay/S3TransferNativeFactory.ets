@@ -1,4 +1,7 @@
 import { common } from '@kit.AbilityKit';
+import { syncModeState } from '../sync/SyncMode';
+import { cleanupStep, cleanupPending } from './S3Cleanup';
+import { loadJournal } from '../sync/S3Journal';
 import { util } from '@kit.ArkTS';
 import { S3SettingsRdbRepository } from '../../data/repositories/S3SettingsRdbRepository';
 import { S3JournalRdbRepository, S3MembershipRdbRepository } from '../../data/repositories/S3JournalRdbRepository';
@@ -22,9 +25,11 @@ import { S3BootstrapNativeCrypto } from './S3BootstrapNativeCrypto';
 import { S3RotationImportService } from './S3RotationImportService';
 import { S3MemberSnapshot, MemberSnapshot } from './S3MemberSnapshot';
 
-export interface NativeTransfer { context:S3TransferContext; service:S3TransferService; store:JournalStore; client:S3RelayClient; protocol:S3ObjectProtocol; check:()=>Promise<void>; refreshMembers:()=>Promise<void>; readMembers:()=>Promise<MemberSnapshot>; }
+export interface NativeTransfer { context:S3TransferContext; service:S3TransferService; store:JournalStore; client:S3RelayClient; protocol:S3ObjectProtocol; check:()=>Promise<void>; refreshMembers:()=>Promise<void>; readMembers:()=>Promise<MemberSnapshot>; cleanup?:()=>Promise<void>; readCleanupPending?:()=>Promise<boolean>; }
 export class S3TransferNativeFactory {
   static async restore(context:common.Context,local:TransferLocalIdentity,active:()=>Promise<void>=async()=>{}):Promise<NativeTransfer|null> {
+    if(!syncModeState.isS3())throw new JoinError('disabled');
+    const modeEpoch=syncModeState.epoch;
     const metadata=new S3SettingsRdbRepository(context);
     const recovered=await new S3TransferContextService(metadata,new S3CredentialAssetStore(),new S3SpaceKeyHuksVault(),new S3NativeCrypto()).restore(local);
     if(recovered===null)return null;
@@ -37,7 +42,7 @@ export class S3TransferNativeFactory {
     } catch (_) { throw new JoinError('identity'); }
     await recovered.ensureCurrent(metadata);
     const client=new S3RelayClient(recovered.scope.config,recovered.credentials,new S3NativeCrypto(),new S3NativeHttp(),new S3NativeListParser());
-    const check=async():Promise<void>=>{await active();await recovered.ensureCurrent(metadata);await active();};
+    const check=async():Promise<void>=>{if(!syncModeState.isS3() || syncModeState.epoch!==modeEpoch)throw new JoinError('stale');await active();await recovered.ensureCurrent(metadata);await active();if(syncModeState.epoch!==modeEpoch)throw new JoinError('stale');};
     const conditions=await S3JournalRdbRepository.captureSettings(context);
     await check();
     const membership=new S3MembershipService(crypto);
@@ -66,6 +71,9 @@ export class S3TransferNativeFactory {
       new GuardedS3Transport(new S3ObjectTransport(client,recovered.scope.config.prefix),check),protocol,{
         spaceId:recovered.scope.spaceId,keyVersion:recovered.scope.keyVersion,deviceId:recovered.scope.deviceId,
         publicKey:recovered.scope.identity,identityRef:recovered.identityRef,rootRef:recovered.rootRef});
-    return {context:recovered,service,store,client,protocol,check,refreshMembers,readMembers};
+    const cleanupStore=new GuardedS3Journal(new S3SettingsRdbRepository(context,`s3_cleanup_v1:${recovered.namespace}`),check);
+    const cleanup=async():Promise<void>=>cleanupStep(client,protocol,cleanupStore,recovered.scope,(await loadJournal(store)).state.publishedSeq,Date.now(),check);
+    const readCleanupPending=async():Promise<boolean>=>cleanupPending(cleanupStore);
+    return {context:recovered,service,store,client,protocol,check,refreshMembers,readMembers,cleanup,readCleanupPending};
   }
 }

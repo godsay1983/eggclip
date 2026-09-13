@@ -152,6 +152,7 @@ pub struct TransferContext {
     pub identity: Ed25519Identity,
     pub credentials: Credentials,
     settings_raw: String,
+    mode_epoch: u64,
 }
 impl TransferContext {
     pub(super) fn owner(&self) -> JoinResult<TrustedPeer> {
@@ -171,6 +172,9 @@ impl TransferContext {
         super::membership_runtime::cached_peers(db, &self.scope, &self.owner()?)
     }
     pub fn ensure_current(&self, db: &impl RelayMetadata) -> JoinResult<()> {
+        if !crate::sync::mode::is_s3() || self.mode_epoch != crate::sync::mode::epoch() {
+            return Err("stale");
+        }
         if db.read()?.as_deref() != Some(&self.settings_raw) {
             return Err("stale");
         }
@@ -185,7 +189,7 @@ pub fn restore(
 ) -> JoinResult<Option<TransferContext>> {
     let raw = RelayMetadata::read(db)?;
     let record = settings::decode(raw.as_deref())?;
-    if !record.enabled {
+    if !record.enabled || !crate::sync::mode::is_s3() {
         return Ok(None);
     }
     let config = record.config.clone().ok_or("storage")?;
@@ -251,6 +255,7 @@ pub fn restore(
         identity,
         credentials,
         settings_raw: raw.ok_or("storage")?,
+        mode_epoch: crate::sync::mode::epoch(),
     };
     result.ensure_current(db)?;
     Ok(Some(result))

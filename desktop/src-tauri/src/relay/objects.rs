@@ -194,6 +194,17 @@ fn signature_input(value: &SealedObject) -> ObjectResult<String> {
         value.tag
     ))
 }
+// Cleanup authenticates expiry without decrypting or giving expired data delivery privileges.
+pub fn verify_cleanup_object(wire: &str, identity: [u8; 32]) -> ObjectResult<SealedObject> {
+    let value = parse_object(wire)?;
+    crypto::verify_ed25519_signature(
+        identity,
+        signature_input(&value)?.as_bytes(),
+        fixed::<64>(&value.signature)?,
+    )
+    .map_err(|_| "signature")?;
+    Ok(value)
+}
 pub fn parse_object(wire: &str) -> ObjectResult<SealedObject> {
     if wire.len() > MAX_WIRE {
         return Err("tooLarge");

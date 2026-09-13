@@ -32,9 +32,12 @@ import { AppReviewPromptCoordinator } from '../services/review/AppReviewPromptCo
 import { getAppReviewPromptCoordinator } from '../services/review/AppReviewRuntime';
 import { AppReviewService } from '../services/review/AppReviewService';
 import { S3SettingsCard } from '../components/S3SettingsCard';
+import { SyncModeCard } from '../components/SyncModeCard';
+import { SYNC_MODE_KEY } from '../services/sync/SyncMode';
 
 @Component
 export struct SettingsPage {
+  @StorageProp(SYNC_MODE_KEY) private syncMode:string='s3';
   private settingsStore: SettingsStore | null = null;
   private messageFormatter: UiMessageFormatter | null = null;
   private languagePreferenceService: LanguagePreferenceService | null = null;
@@ -89,6 +92,7 @@ export struct SettingsPage {
     Scroll() {
       Column({ space: EggClipSpacing.sectionGap }) {
         this.Header()
+        SyncModeCard()
         this.AppearanceCard()
         this.LanguageCard()
         GridRow({
@@ -98,7 +102,7 @@ export struct SettingsPage {
           GridCol({ span: { sm: 12, md: 6, lg: 6 } }) {
             Column({ space: EggClipSpacing.sectionGap }) {
               this.SyncPolicyCard()
-              S3SettingsCard()
+              if(this.syncMode==='s3'){S3SettingsCard()}
               this.HistoryPolicyCard()
             }
             .width('100%')
@@ -107,7 +111,7 @@ export struct SettingsPage {
           GridCol({ span: { sm: 12, md: 6, lg: 6 } }) {
             Column({ space: EggClipSpacing.sectionGap }) {
               this.PrivacyCard()
-              this.SecurityRecoveryCard()
+              if(this.syncMode==='lan'){this.SecurityRecoveryCard()}
             }
             .width('100%')
           }
@@ -357,8 +361,13 @@ export struct SettingsPage {
         this.resourceText('settings_privacy_clipboard_desc'))
       this.PrivacyPoint(this.resourceText('settings_privacy_local_title'),
         this.resourceText('settings_privacy_local_desc'))
-      this.PrivacyPoint(this.resourceText('settings_privacy_lan_title'),
-        this.resourceText('settings_privacy_lan_desc'))
+      if (this.syncMode === 'lan') {
+        this.PrivacyPoint(this.resourceText('settings_privacy_lan_title'),
+          this.resourceText('settings_privacy_lan_desc'))
+      } else {
+        this.PrivacyPoint(this.resourceText('sync_mode_s3'),
+          this.resourceText('relay_notice'))
+      }
       this.PrivacyPoint(this.resourceText('settings_privacy_keys_title'),
         this.resourceText('settings_privacy_keys_desc'))
       this.PrivacyPoint(this.resourceText('settings_privacy_control_title'),

@@ -1,0 +1,8 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "EggClip S3 QR transport frame v1",
+  "description": "Framing only. Reassembled content must pass the existing signed invitation parser. Runtime validation additionally requires page index < count and total bytes <= 12000.",
+  "type": "string",
+  "maxLength": 1000,
+  "pattern": "^eggclip-s3-qr:1:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:(?:[0-9]|1[0-3]):(?:[1-9]|1[0-4]):[\\x20-\\x7e]{1,900}$"
+}

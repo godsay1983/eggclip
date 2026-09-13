@@ -36,9 +36,14 @@ pub(super) fn snapshot(db: &rusqlite::Connection) -> JoinResult<Snapshot> {
         .optional()
         .map_err(|_| "storage")?;
     Ok(Snapshot {
-        binding: serde_json::to_string(&(&relay, &policy, policy_revision))
-            .map_err(|_| "storage")?,
-        relay: relay.enabled,
+        binding: serde_json::to_string(&(
+            &relay,
+            &policy,
+            policy_revision,
+            crate::sync::mode::epoch(),
+        ))
+        .map_err(|_| "storage")?,
+        relay: relay.enabled && crate::sync::mode::is_s3(),
         enabled: policy.sync_enabled,
     })
 }

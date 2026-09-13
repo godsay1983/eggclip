@@ -90,7 +90,6 @@ export struct S3SettingsCard {
         .onClick(() => { this.expanded = !this.expanded; })
       if (this.expanded) {
         Text(this.text('relay_notice')).fontSize(12).lineHeight(19).fontColor(EggClipColors.textSecondary)
-        S3EnrollmentCard({ onJoined: () => { this.perform('load'); } })
         this.Field(this.text('relay_endpoint'), this.endpoint, (value: string) => { this.endpoint = value; })
         this.Field(this.text('relay_region'), this.region, (value: string) => { this.region = value; })
         this.Field(this.text('relay_bucket'), this.bucket, (value: string) => { this.bucket = value; })

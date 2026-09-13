@@ -12,10 +12,21 @@ import {
 } from '../utils/AppLifecycle';
 import { getAppReviewPromptCoordinator } from '../services/review/AppReviewRuntime';
 import { S3PollingRuntime } from '../services/sync/S3PollingRuntime';
+import { syncModeStore } from '../store/SyncModeStore';
+import { syncModeState } from '../services/sync/SyncMode';
+import { settingsChangeStore } from '../store/SettingsChangeStore';
 
 const DOMAIN = 0x0000;
 
 export default class EntryAbility extends UIAbility {
+  private foreground:boolean=false;
+  private readonly modeListener=(_revision:number):void=>{this.applyMode();};
+  private applyMode():void {
+    this.relayRuntime?.setForeground(this.foreground && syncModeState.isS3());
+    pairingConnectionStore.setForeground(this.foreground && syncModeState.isLan());
+    if(this.foreground && syncModeState.isLan())pocConnectionStore.startDiscovery();
+    else {pocConnectionStore.stopDiscovery();pocConnectionStore.disconnectManualEndpoint();}
+  }
   private relayRuntime:S3PollingRuntime|null=null;
   private readonly discoveryListener = (snapshot: PocConnectionSnapshot): void => {
     pairingConnectionStore.updateTrustedDiscoveryCandidates(snapshot.discoveryCandidates);
@@ -25,6 +36,8 @@ export default class EntryAbility extends UIAbility {
     AppStorage.setOrCreate<boolean>(APP_FOREGROUND_STORAGE_KEY, false);
     AppStorage.setOrCreate<number>(APP_LOCALE_REVISION_STORAGE_KEY, 0);
     this.relayRuntime=new S3PollingRuntime(this.context);
+    settingsChangeStore.subscribe(this.modeListener);
+    syncModeStore.load(this.context).catch(()=>{});
     // Trusted reconnect belongs to the ability lifecycle, not to the Devices
     // tab. Initialize it before the first page is shown and only connect while
     // the application is in the foreground.
@@ -41,6 +54,7 @@ export default class EntryAbility extends UIAbility {
   }
 
   onDestroy(): void {
+    settingsChangeStore.unsubscribe(this.modeListener);
     this.relayRuntime?.dispose();this.relayRuntime=null;
     pocConnectionStore.unsubscribe(this.discoveryListener);
     pocConnectionStore.stopDiscovery();
@@ -72,9 +86,7 @@ export default class EntryAbility extends UIAbility {
   }
 
   onForeground(): void {
-    this.relayRuntime?.setForeground(true);
-    pairingConnectionStore.setForeground(true);
-    pocConnectionStore.startDiscovery();
+    this.foreground=true;this.applyMode();
     AppStorage.setOrCreate<boolean>(APP_FOREGROUND_STORAGE_KEY, true);
     getAppReviewPromptCoordinator(this.context).recordActiveDay().catch((): void => {
       // Rating metadata must never block foreground connection recovery.
@@ -83,6 +95,7 @@ export default class EntryAbility extends UIAbility {
   }
 
   onBackground(): void {
+    this.foreground=false;
     this.relayRuntime?.setForeground(false);
     pocConnectionStore.stopDiscovery();
     pairingConnectionStore.setForeground(false);

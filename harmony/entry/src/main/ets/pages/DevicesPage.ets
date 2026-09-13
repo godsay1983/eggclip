@@ -1,3 +1,6 @@
+import { S3ManualCard } from '../components/S3ManualCard';
+import { S3EnrollmentCard } from '../components/S3EnrollmentCard';
+import { SYNC_MODE_KEY, SYNC_MODE_READY_KEY } from '../services/sync/SyncMode';
 import { common } from '@kit.AbilityKit';
 import {
   EGGCLIP_MDNS_SERVICE_TYPE,
@@ -28,6 +31,8 @@ import { DisplayNameOrigin } from '../data/repositories/RepositoryCommands';
 
 @Component
 export struct DevicesPage {
+  @StorageProp(SYNC_MODE_KEY) private syncMode:string='s3';
+  @StorageProp(SYNC_MODE_READY_KEY) private modeReady:boolean=false;
   private trustedDeviceStore: TrustedDeviceStore | null = null;
   private messageFormatter: UiMessageFormatter | null = null;
   private readonly localizedFormatter: LocalizedFormatter = new LocalizedFormatter();
@@ -107,6 +112,10 @@ export struct DevicesPage {
     Scroll() {
       Column({ space: EggClipSpacing.sectionGap }) {
         this.Header()
+        if(this.modeReady && this.syncMode==='s3'){
+          S3ManualCard({devicesOnly:true})
+          S3EnrollmentCard()
+        }else if(this.modeReady){
         if (this.trustedDevices.length === 0) {
           this.GettingStartedSection()
         }
@@ -127,6 +136,7 @@ export struct DevicesPage {
           }
         }
         .width('100%')
+      }
       }
       .width('100%')
       .constraintSize({ maxWidth: 960 })

@@ -117,6 +117,11 @@ export function nextCheckpoint(v: SealedObject, old: ObjectCheckpoint | null): O
   return { path, revision: v.header.revision, signature: v.signature };
 }
 export class S3ObjectProtocol {
+  async verifyCleanup(wire:string,identity:string):Promise<SealedObject>{
+    const value=parseObject(wire);joinFixed(identity,32);
+    if(!await this.crypto.verify(identity,signed(value),value.signature))throw new JoinError('signature');
+    return value;
+  }
   private crypto: ObjectCrypto;
   constructor(crypto: ObjectCrypto) { this.crypto = crypto; }
   private async derive(ref: string, h: ObjectHeader, purpose: string): Promise<Uint8Array> {

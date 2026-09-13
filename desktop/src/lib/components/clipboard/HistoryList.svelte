@@ -1,6 +1,9 @@
 <script lang="ts">
   import { effectiveLocale, formatTime, text } from "$lib/i18n";
   import type { HistorySummary } from "$lib/types/shell";
+  import HistorySearch from './HistorySearch.svelte';
+  import { matchesClipboardText } from '$lib/utils/clipboard-search';
+  import { modeText } from '$lib/i18n/sync-mode';
 
   export let history: HistorySummary = { used: 0, limit: 50, items: [] };
   export let historyEnabled = true;
@@ -14,6 +17,8 @@
   let pendingDeleteItemId: string | null = null;
   let clearConfirmationVisible = false;
   let copiedItemId: string | null = null;
+  let query = '';
+  $: filtered = history.items.filter(item=>matchesClipboardText(item.text,query));
 
   async function clearHistory() {
     clearing = true;
@@ -72,9 +77,10 @@
       </div>
     </div>
   {/if}
-  {#if history.items.length > 0}
+  <HistorySearch bind:query count={filtered.length}/>
+  {#if filtered.length > 0}
     <div class="history-list" aria-label={text($effectiveLocale, "history.listLabel")}>
-      {#each history.items as item (item.id)}
+      {#each filtered as item (item.id)}
         {@const itemTitle = text($effectiveLocale, "history.textBytes", { count: item.contentLength })}
         {@const deviceLabel = item.originDeviceId.slice(0, 8) || "—"}
         <article class="history-item" class:expanded={actionsItemId === item.id}>
@@ -135,6 +141,8 @@
         </article>
       {/each}
     </div>
+  {:else if query.trim()}
+    <p class="metadata">{modeText($effectiveLocale,'noMatches')}</p>
   {:else}
     <div class="empty-state">
       <span aria-hidden="true">{historyEnabled ? "↔" : "·"}</span>

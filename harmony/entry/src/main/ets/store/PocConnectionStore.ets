@@ -1,3 +1,4 @@
+import { syncModeState } from '../services/sync/SyncMode';
 import { common } from '@kit.AbilityKit';
 import {
   AppSettings,
@@ -136,6 +137,7 @@ class PocConnectionStore {
   }
 
   startDiscovery(): void {
+    if(!syncModeState.isLan())return;
     if (this.discovery === null) {
       this.discoveryState = PocLifecycleState.FAILED;
       this.discoveryStatus = uiMessage(UiMessageCode.DISCOVERY_UNAVAILABLE);
@@ -192,6 +194,7 @@ class PocConnectionStore {
   }
 
   connectManualEndpoint(host: string, portText: string): void {
+    if (!syncModeState.isLan()) return;
     this.manualHost = host;
     this.manualPort = portText;
     const port = Number(portText);

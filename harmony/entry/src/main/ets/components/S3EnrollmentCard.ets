@@ -11,6 +11,7 @@ export struct S3EnrollmentCard {
   private active: boolean = false;
   @State private view: S3JoinSnapshot = emptyS3JoinSnapshot();
   @State private busy: boolean = false;
+  @State private scanProgress:string='';
   @State private now: number = Date.now();
   @StorageLink(APP_FOREGROUND_STORAGE_KEY) private foreground: boolean = false;
   aboutToAppear(): void {
@@ -35,11 +36,14 @@ export struct S3EnrollmentCard {
     if (this.store === null) { this.showError('initialization'); return; }
     if (!this.foreground) { this.showError('foreground'); return; }
     this.busy = true;
+    const store = this.store;
     try {
       const previous = this.view.phase;
-      const next = action === 'paste' ? await this.store.pasteInvitation() : await this.store.run(action);
-      if (this.active) { this.view = next; if (next.phase === 'joined' && previous !== 'joined') this.onJoined(); }
-    } finally { this.busy = false; }
+      const next = action === 'paste' ? await store.pasteInvitation() : action==='scan'?await store.scanInvitation():await store.run(action);
+      if (!this.active || this.store !== store) return;
+      this.scanProgress=store.scanProgress();
+      this.view = next; if (next.phase === 'joined' && previous !== 'joined') this.onJoined();
+    } finally { if(this.active) this.busy = false; }
   }
   private showError(error: string): void {
     this.view = { phase:this.view.phase, code:this.view.code, expiresAt:this.view.expiresAt, error };
@@ -49,12 +53,21 @@ export struct S3EnrollmentCard {
       Text(this.text('title')).fontSize(15).fontWeight(FontWeight.Bold).fontColor(EggClipColors.textPrimary)
       Text(this.text('notice')).fontSize(12).lineHeight(19).fontColor(EggClipColors.textSecondary)
       if (this.view.phase.length === 0) {
-        PasteButton({ text: PasteDescription.PASTE, buttonType: ButtonType.Capsule })
-          .fontSize(14).height(42).enabled(!this.busy)
-          .onClick((_event: ClickEvent, result: PasteButtonOnClickResult) => {
-            if (result === PasteButtonOnClickResult.SUCCESS) this.perform('paste');
-            else this.showError('clipboardPermission');
-          })
+        Row({space:12}){
+          Button($r('app.string.relay_scan')).height(44).fontSize(14).enabled(!this.busy && this.foreground)
+            .fontColor(EggClipColors.onPrimary).backgroundColor(EggClipColors.primary).onClick(()=>this.perform('scan'))
+          PasteButton({ text: PasteDescription.PASTE, buttonType: ButtonType.Capsule })
+            .fontSize(14).height(44).enabled(!this.busy && this.foreground)
+            .onClick((_event: ClickEvent, result: PasteButtonOnClickResult) => {
+              if (result === PasteButtonOnClickResult.SUCCESS) this.perform('paste');
+              else this.showError('clipboardPermission');
+            })
+        }.width('100%').alignItems(VerticalAlign.Center)
+        if(this.scanProgress!=='' && this.scanProgress!=='0/0'){
+          Text(this.scanProgress).fontSize(14).fontColor(EggClipColors.textPrimary)
+          Text($r('app.string.relay_scan_next')).fontSize(13).fontColor(EggClipColors.textSecondary)
+          Button(this.text('cancel')).onClick(()=>this.perform('cancel'))
+        }
       } else {
         Text(this.text(this.view.phase)).fontSize(13).lineHeight(20).fontColor(EggClipColors.textSecondary)
         Text(this.view.code).fontSize(28).fontWeight(FontWeight.Bold).fontColor(EggClipColors.textPrimary)

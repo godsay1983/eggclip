@@ -44,6 +44,7 @@ pub struct ManualView {
     pub members: Vec<MemberView>,
     pub space_id: String,
     pub key_version: u32,
+    pub cleanup_pending: bool,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -442,7 +443,18 @@ async fn sync(
     if result == Err("stale") {
         return Err("stale");
     }
-    view(
+    let cleanup_pending = {
+        let published = relay_journal::load(&store)?.1.published_seq;
+        !matches!(
+            tokio::time::timeout(
+                std::time::Duration::from_secs(8),
+                super::cleanup::step(db, context, &network.base.client, published, now()?)
+            )
+            .await,
+            Ok(Ok(()))
+        )
+    };
+    let mut output = view(
         &db,
         &context,
         match result {
@@ -450,7 +462,9 @@ async fn sync(
             Err(e) => e,
         },
         &policy,
-    )
+    )?;
+    output.cleanup_pending |= cleanup_pending;
+    Ok(output)
 }
 fn client(c: &TransferContext) -> JoinResult<S3Client> {
     S3Client::new(
@@ -594,6 +608,7 @@ pub(super) fn view(
         },
         space_id: c.scope.space_id.clone(),
         key_version: c.scope.key_version,
+        cleanup_pending: super::cleanup::pending(db, c),
     })
 }
 

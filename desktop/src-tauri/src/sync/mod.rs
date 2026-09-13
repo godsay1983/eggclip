@@ -1,4 +1,5 @@
 use std::{cmp::Ordering, fmt};
+pub mod mode;
 pub mod relay_journal;
 pub mod relay_realtime;
 pub mod relay_transfer;

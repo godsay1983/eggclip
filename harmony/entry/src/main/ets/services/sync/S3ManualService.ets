@@ -15,7 +15,7 @@ import { decodeRelaySettings } from '../relay/S3SettingsService';
 // Keep the existing bridge field name; entries now include both directions.
 export interface S3ReceivedText { id:string; text:string; createdAt:number; deviceId:string; direction:string; delivery:string; }
 export interface S3MemberView {deviceId:string;local:boolean;owner:boolean;}
-export interface S3ManualView { configured:boolean; status:string; pending:number; received:S3ReceivedText[]; members:S3MemberView[]; }
+export interface S3ManualView { configured:boolean; status:string; pending:number; received:S3ReceivedText[]; members:S3MemberView[]; cleanupPending?:boolean; }
 export function emptyS3ManualView(status:string='ready'):S3ManualView{return {configured:false,status,pending:0,received:[],members:[]};}
 
 // A bounded explicit or scheduled pass. It never reads or writes the system clipboard.
@@ -77,7 +77,9 @@ export class S3ManualService {
         if(e instanceof JoinError && e.code==='stale')throw e;status=e instanceof JoinError || e instanceof S3Error?e.code:'network';
       }
     }
-    return this.view(native,status,policy);
+    let cleanupPending=false;
+    if(action==='sync' && ['synced','capacity'].includes(status) && native.cleanup!==undefined){try{await native.cleanup();}catch(_){cleanupPending=true;}}
+    const view=await this.view(native,status,policy);view.cleanupPending=view.cleanupPending===true || cleanupPending;return view;
   }
   private async sync(n:NativeTransfer,policy:AppSettings,uploaded:(pending:number,id:string,retain:boolean)=>void):Promise<void>{
     await n.refreshMembers();
@@ -139,7 +141,9 @@ export class S3ManualService {
     const owner=n.context.owner();const members:S3MemberView[]=snapshot.members.map((p):S3MemberView=>({deviceId:p.deviceId,local:p.deviceId===n.context.scope.deviceId,owner:p.deviceId===owner.deviceId}));
     members.sort((a:S3MemberView,b:S3MemberView)=>a.deviceId<b.deviceId?-1:a.deviceId>b.deviceId?1:0);
     if(snapshot.status!=='ready' && ['ready','synced','queued','keyUpdated'].includes(status))status=snapshot.status;
-    return {configured:true,status,pending:state.outbox.length,members,received:received.filter((v:S3ReceivedText)=>{
+    let cleanupPending=false;
+    try{cleanupPending=n.readCleanupPending===undefined?false:await n.readCleanupPending();}catch(_){cleanupPending=true;}
+    return {configured:true,status,cleanupPending,pending:state.outbox.length,members,received:received.filter((v:S3ReceivedText)=>{
       if(v.delivery==='pending' || v.delivery==='expired')return true;
       retained++;return retained<=limit;
     })};

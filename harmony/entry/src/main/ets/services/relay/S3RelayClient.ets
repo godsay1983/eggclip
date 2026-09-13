@@ -53,6 +53,9 @@ export class S3RelayClient {
   delete(key: string): Promise<S3Response> {
     return this.request('DELETE', key, '', new Uint8Array(0), { kind: 'none', value: '' });
   }
+  deleteMatching(key:string,etag:string):Promise<S3Response>{
+    return this.request('DELETE',key,'',new Uint8Array(0),{kind:'match',value:etag});
+  }
   async list(token: string | null = null): Promise<S3ListPage> {
     return this.listPrefix(this.config.prefix,token);
   }

@@ -1,5 +1,9 @@
 <script lang="ts">
+  import { modeText } from "$lib/i18n/sync-mode";
   import RelaySettings from "$lib/components/settings/RelaySettings.svelte";
+  import SyncModeSettings from "$lib/components/settings/SyncModeSettings.svelte";
+  import RelayDevices from "$lib/components/devices/RelayDevices.svelte";
+  import { syncMode } from "$lib/stores/sync-mode";
   import ClipboardCard from "$lib/components/clipboard/ClipboardCard.svelte";
   import RelayManualCard from "$lib/components/clipboard/RelayManualCard.svelte";
   import AboutPage from "$lib/components/about/AboutPage.svelte";
@@ -68,6 +72,7 @@
   }
 
   onMount(() => {
+    void syncMode.load();
     void shellSnapshot
       .startPocEventListeners()
       .then(() => shellSnapshot.startPocTransport())
@@ -162,7 +167,7 @@
       <div class="title-line">
         <h1>{text($effectiveLocale, "app.title")}</h1>
       </div>
-      <p>{text($effectiveLocale, "app.tagline")}</p>
+      <p>{modeText($effectiveLocale, 'tagline')}</p>
     </div>
     <button
       class="icon-button"
@@ -180,6 +185,9 @@
     <AboutPage version={packageMetadata.version} onBack={() => (aboutVisible = false)} />
   {:else}
     <div class="panel-main">
+      {#if $syncMode.ready && $syncMode.mode==='s3'}
+        <RelayManualCard />
+      {:else if $syncMode.ready}
       <ClipboardCard
       current={$shellSnapshot.current}
       outbound={$shellSnapshot.outbound}
@@ -190,7 +198,6 @@
       sendLabel={text($effectiveLocale, $settingsSnapshot.settings.syncEnabled ? "clipboard.sendHarmony" : "settings.syncPaused")}
     />
 
-      <RelayManualCard />
       <HistoryList
       history={{
         ...$shellSnapshot.history,
@@ -201,6 +208,7 @@
       onDelete={(itemId) => shellSnapshot.deleteHistoryItem(itemId)}
       onCopy={(itemId) => shellSnapshot.copyHistoryItem(itemId)}
       />
+      {/if}
     </div>
   {/if}
 
@@ -226,6 +234,7 @@
       </nav>
 
       {#if settingsSection === "general"}
+        <SyncModeSettings />
         <div class="setting-grid">
         <label>
           <span class="setting-copy">
@@ -341,7 +350,9 @@
         </label>
         </div>
         <p class="settings-footnote">{text($effectiveLocale, "settings.footnote")}</p>
-        <RelaySettings />
+        {#if $syncMode.ready && $syncMode.mode==='s3'}<RelaySettings />{/if}
+      {:else if settingsSection === "devices" && $syncMode.mode==='s3'}
+        <RelayDevices />
       {:else if settingsSection === "devices"}
 
       <section class="device-entry-panel" aria-label={text($effectiveLocale, "device.entryLabel")}>
@@ -583,7 +594,7 @@
               space.id === device.spaceId && canManageSyncSpace(space.localRole, "remove"))}
         />
       </div>
-      {:else}
+      {:else if $syncMode.mode==='lan'}
         <p class="advanced-intro">{text($effectiveLocale, "advanced.intro")}</p>
 
         <HmacDiagnosticCard
@@ -606,6 +617,8 @@
         />
 
         <NetworkTroubleshootingCard transport={$shellSnapshot.pocTransport} />
+      {:else}
+        <p class="advanced-intro">{modeText($effectiveLocale,'diagnostics')}</p>
       {/if}
     </section>
   {/if}

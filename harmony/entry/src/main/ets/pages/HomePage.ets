@@ -1,5 +1,7 @@
 import { common } from '@kit.AbilityKit';
+import { matchesClipboardText } from '../utils/ClipboardSearch';
 import { S3ManualCard } from '../components/S3ManualCard';
+import { SYNC_MODE_KEY, SYNC_MODE_READY_KEY } from '../services/sync/SyncMode';
 import { ClipboardBridgeService } from '../services/clipboard/ClipboardBridgeService';
 import {
   HistoryStore,
@@ -49,6 +51,8 @@ enum OutboundSendState {
 
 @Component
 export struct HomePage {
+  @StorageProp(SYNC_MODE_KEY) private syncMode:string='s3';
+  @StorageProp(SYNC_MODE_READY_KEY) private modeReady:boolean=false;
   private readonly clipboardBridge: ClipboardBridgeService = new ClipboardBridgeService();
   private historyStore: HistoryStore | null = null;
   private trustedDeviceStore: TrustedDeviceStore | null = null;
@@ -153,6 +157,7 @@ export struct HomePage {
   @State private historyUsed: number = 0;
   @State private historyLimit: number = 50;
   @State private historyItems: HistoryPreviewItem[] = [];
+  @State private historySearch:string='';
   @State private historyStatus: string = '';
   @State private deletingHistoryItemId: string = '';
   @State private clearingHistory: boolean = false;
@@ -204,6 +209,9 @@ export struct HomePage {
     Scroll() {
       Column({ space: EggClipSpacing.sectionGap }) {
         this.Header()
+        if(this.modeReady && this.syncMode==='s3'){
+          S3ManualCard()
+        }else if(this.modeReady){
         this.ConnectionExperienceCard()
         GridRow({ columns: { sm: 12, md: 12, lg: 12 }, gutter: { x: EggClipSpacing.sectionGap, y: EggClipSpacing.sectionGap } }) {
           GridCol({ span: { sm: 12, md: 6, lg: 5 } }) {
@@ -214,7 +222,7 @@ export struct HomePage {
           }
         }
         .width('100%')
-        S3ManualCard()
+        }
       }
       .width('100%')
       .constraintSize({ maxWidth: 960 })
@@ -495,15 +503,20 @@ export struct HomePage {
           .fontColor(EggClipColors.textSecondary)
           .lineHeight(20)
 
-        if (this.historyItems.length > 0) {
+        TextInput({text:this.historySearch,placeholder:this.resourceText('clipboard_search')})
+          .width('100%').height(44).maxLength(256).fontSize(14).borderRadius(14)
+          .fontColor(EggClipColors.textPrimary).backgroundColor(EggClipColors.controlBackground)
+          .onChange((value:string)=>{this.historySearch=value;})
+        if(this.historySearch.trim().length>0){Text(this.resourceText('clipboard_search_count',this.filteredHistory().length)).fontSize(12).fontColor(EggClipColors.textSecondary)}
+        if (this.filteredHistory().length > 0) {
           Column({ space: 8 }) {
-            ForEach(this.historyItems, (item: HistoryPreviewItem) => {
+            ForEach(this.filteredHistory(), (item: HistoryPreviewItem) => {
               this.HistoryItem(item)
             }, (item: HistoryPreviewItem) => item.id)
           }
           .width('100%')
         } else {
-          this.EmptyHistoryState()
+          if(this.historySearch.trim().length>0){Text(this.resourceText('clipboard_search_empty')).fontSize(13).fontColor(EggClipColors.textSecondary)}else{this.EmptyHistoryState()}
         }
       }
       .alignItems(HorizontalAlign.Start)
@@ -1107,6 +1120,9 @@ export struct HomePage {
 
   private historyItemTitle(item: HistoryPreviewItem): string {
     return this.resourceText('home_history_item_title', item.contentLength);
+  }
+  private filteredHistory():HistoryPreviewItem[]{
+    return this.historyItems.filter((item:HistoryPreviewItem)=>matchesClipboardText(item.text,this.historySearch));
   }
 
   private outboundStateLabel(): string {

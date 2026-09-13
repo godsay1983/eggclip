@@ -9,6 +9,9 @@ pub(super) fn wake() {
 }
 
 fn scope(app: &AppHandle) -> Result<Option<String>, &'static str> {
+    if !crate::sync::mode::is_s3() {
+        return Ok(None);
+    }
     let db = settings::database(app)?;
     let _lock = settings::SETTINGS_LOCK.lock().map_err(|_| "storage")?;
     let relay = settings::read(&db)?;

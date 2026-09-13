@@ -56,6 +56,7 @@ pub fn run() {
         .manage(pairing::PairingInvitationClipboardRuntime::default())
         .manage(relay::enrollment_runtime::EnrollmentRuntime::default())
         .setup(|app| {
+            sync::mode::initialize(app.handle()).map_err(std::io::Error::other)?;
             pairing::reset_trusted_device_connection_states(app.handle())
                 .map_err(std::io::Error::other)?;
             tray::setup_tray(app.handle())?;
@@ -81,6 +82,9 @@ pub fn run() {
             _ => {}
         })
         .invoke_handler(tauri::generate_handler![
+            sync::mode::get_sync_mode,
+            relay::enrollment_runtime::s3_invitation_qr,
+            sync::mode::set_sync_mode,
             commands::read_clipboard_text,
             commands::write_clipboard_text,
             commands::capture_clipboard_history_text,

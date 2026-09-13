@@ -13,6 +13,31 @@ use zeroize::Zeroizing;
 
 #[derive(Default)]
 pub struct EnrollmentRuntime(tokio::sync::Mutex<Option<Attempt>>);
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InvitationQr {
+    images: Vec<String>,
+    expires_at: u64,
+}
+#[tauri::command]
+pub async fn s3_invitation_qr(
+    runtime: tauri::State<'_, EnrollmentRuntime>,
+) -> JoinResult<InvitationQr> {
+    if !crate::sync::mode::is_s3() {
+        return Err("stale");
+    }
+    let state = runtime.0.try_lock().map_err(|_| "busy")?;
+    let attempt = state.as_ref().ok_or("stale")?;
+    if attempt.view.phase != "waiting" {
+        return Err("stale");
+    }
+    let owner = attempt.owner.as_ref().ok_or("stale")?;
+    let text = Zeroizing::new(owner.invitation_string(now())?);
+    Ok(InvitationQr {
+        images: super::qr::images(&text, &uuid::Uuid::new_v4().to_string())?,
+        expires_at: attempt.view.expires_at,
+    })
+}
 struct Attempt {
     owner: Option<OwnerEnrollment>,
     joiner: Option<JoiningEnrollment>,
@@ -48,7 +73,11 @@ pub async fn act(
     action: EnrollmentAction,
     input: Option<String>,
 ) -> JoinResult<EnrollmentView> {
+    if !crate::sync::mode::is_s3() {
+        return Err("stale");
+    }
     let mut state = runtime.0.try_lock().map_err(|_| "busy")?;
+    let mode_epoch = crate::sync::mode::epoch();
     if matches!(action, EnrollmentAction::Status) {
         return Ok(state.as_ref().map(|v| v.view.clone()).unwrap_or_default());
     }
@@ -147,6 +176,9 @@ pub async fn act(
             }
             EnrollmentAction::Poll if attempt.view.phase == "waiting" => {
                 if let Some(request) = owner.poll_request(now).await? {
+                    if mode_epoch != crate::sync::mode::epoch() {
+                        return Err("stale");
+                    }
                     let (code, binding) = owner.confirmation(&request, now())?;
                     attempt.view.code = code;
                     attempt.binding = binding;
@@ -167,6 +199,9 @@ pub async fn act(
                     )?
                 };
                 owner.deliver(&response, now).await?;
+                if mode_epoch != crate::sync::mode::epoch() {
+                    return Err("stale");
+                }
                 attempt.view.phase = "delivered".into();
                 attempt.owner = None;
                 attempt.request = None;
@@ -181,10 +216,16 @@ pub async fn act(
                     Ok(()) | Err("conflict") => {}
                     Err(error) => return Err(error),
                 }
+                if mode_epoch != crate::sync::mode::epoch() {
+                    return Err("stale");
+                }
                 attempt.view.phase = "receiving".into();
             }
             EnrollmentAction::Poll if attempt.view.phase == "receiving" => {
                 if let Some(grant) = joiner.poll_grant(now).await? {
+                    if mode_epoch != crate::sync::mode::epoch() {
+                        return Err("stale");
+                    }
                     let db = settings::database(&app)?;
                     joiner.import_received(&db, &mut platform_secret_store(), &grant, now)?;
                     attempt.view.phase = "joined".into();

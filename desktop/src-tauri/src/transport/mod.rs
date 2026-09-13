@@ -496,6 +496,9 @@ pub async fn start_poc_transport(
     runtime: State<'_, PocTransportRuntime>,
     port: Option<u16>,
 ) -> Result<PocTransportStatus, String> {
+    if !crate::sync::mode::is_lan() {
+        return get_poc_transport_status(app, runtime);
+    }
     if let Some(status) = current_running_status(&app, &runtime) {
         reconnect::start_trusted_reconnect_task(app);
         return Ok(status);
@@ -654,6 +657,9 @@ pub async fn connect_poc_peer(
     host: String,
     port: u16,
 ) -> Result<PocRecentEndpoint, String> {
+    if !crate::sync::mode::is_lan() {
+        return Err("请先切换到局域网模式".into());
+    }
     let endpoint = validate_poc_endpoint(&host, port)?;
     let peer = format!("desktop-outbound:{endpoint}");
     if runtime
@@ -815,6 +821,9 @@ pub fn schedule_authenticated_local_clipboard(app: &AppHandle, item: ClipboardTe
 }
 
 pub(crate) fn dispatch_authenticated_local_clipboard(app: &AppHandle, item: &ClipboardText) {
+    if !crate::sync::mode::is_lan() {
+        return;
+    }
     let (status, sent_peers) = persist_and_broadcast_authenticated_local_clipboard(app, item)
         .unwrap_or((AuthenticatedLocalBroadcastStatus::Failed, 0));
     let _ = app.emit(
@@ -917,6 +926,9 @@ fn resolve_authenticated_outbound_space(
 }
 
 pub fn send_authenticated_clipboard_text(app: AppHandle, text: String) -> Result<usize, String> {
+    if !crate::sync::mode::is_lan() {
+        return Err("请先切换到局域网模式".into());
+    }
     let item = ClipboardText::parse(text).map_err(|error| error.to_string())?;
     let (status, sent_peers) = persist_and_broadcast_authenticated_local_clipboard(&app, &item)
         .map_err(|_| "无法通过正式认证会话发送文本".to_string())?;
@@ -1256,6 +1268,10 @@ async fn handle_poc_websocket<S>(app: AppHandle, peer: String, websocket: WebSoc
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
+    let mode_epoch = crate::sync::mode::epoch();
+    if !crate::sync::mode::is_lan() {
+        return;
+    }
     let _ = app.emit(
         "transport://poc-peer-connected",
         PocPeerEvent { peer: peer.clone() },
@@ -1270,6 +1286,9 @@ where
     let write_app = app.clone();
     let write_task = tauri::async_runtime::spawn(async move {
         while let Some(message) = outgoing_rx.recv().await {
+            if mode_epoch != crate::sync::mode::epoch() {
+                break;
+            }
             if write.send(message).await.is_err() {
                 break;
             }
@@ -1293,6 +1312,9 @@ where
     });
 
     while let Some(message_result) = read.next().await {
+        if !crate::sync::mode::is_lan() || mode_epoch != crate::sync::mode::epoch() {
+            break;
+        }
         let message = match message_result {
             Ok(message) => message,
             Err(_) => break,

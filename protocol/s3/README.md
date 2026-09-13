@@ -1,6 +1,6 @@
 # S3 relay configuration contract
 
-Configuration, transport and invitation enrollment are implemented here; see [BOOTSTRAP.md](BOOTSTRAP.md). [OBJECTS.md](OBJECTS.md) defines encrypted events, indexes and ACKs. [TRANSFER.md](TRANSFER.md) describes the integrated transfer/scheduling engine. [MEMBERSHIP.md](MEMBERSHIP.md) defines owner-signed five-device membership distribution; [ROTATION.md](ROTATION.md) defines owner removal and recipient-bound key recovery. Physical cleanup remains unfinished S3-08 work. Do not upload WebSocket frames or plaintext clipboard content using this module.
+Configuration, transport and invitation enrollment are implemented here; see [BOOTSTRAP.md](BOOTSTRAP.md). [OBJECTS.md](OBJECTS.md) defines encrypted events, indexes and ACKs. [TRANSFER.md](TRANSFER.md) describes the integrated transfer/scheduling engine. [MEMBERSHIP.md](MEMBERSHIP.md) defines owner-signed five-device membership distribution; [ROTATION.md](ROTATION.md) defines owner removal and recipient-bound key recovery. [REFINEMENT.md](REFINEMENT.md) specifies mutually exclusive modes, paged QR and authenticated conditional cleanup. Do not upload WebSocket frames or plaintext clipboard content using this module.
 
 S3-02 transport/signing APIs and isolated-test boundaries are described in [TRANSPORT.md](TRANSPORT.md); they do not enable application cloud sync yet.
 

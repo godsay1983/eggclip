@@ -1,6 +1,6 @@
 {
   "name": "eggclip-desktop",
-  "version": "1.0.8",
+  "version": "1.1.0",
   "description": "EggClip LAN clipboard desktop application",
   "type": "module",
   "engines": {

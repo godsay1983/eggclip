@@ -1,7 +1,7 @@
 import type { SupportedLocale } from './types';
 const labels = {
   title: ['添加 S3 同步设备', 'Add an S3 device'],
-  notice: ['先在一台电脑保存 S3 配置，再生成邀请；其他设备粘贴邀请即可加入，并替换其当前 S3 配置。邀请五分钟有效，请私下传递。加入后到首页手动收发。', 'Save S3 settings on one computer, then create an invitation. Other devices can paste it to join, replacing their current S3 settings. Share privately; expires in five minutes. Use the manual homepage controls after joining.'],
+  notice: ['管理电脑生成邀请，其他设备扫码或粘贴加入。邀请 5 分钟有效，请私下传递。加入会替换本机当前 S3 配置。', 'Create an invitation on the owner computer. Scan or paste on other devices. Share privately; expires in 5 minutes. Joining replaces local S3 settings.'],
   create: ['生成邀请', 'Create invitation'], copy: ['安全复制邀请', 'Copy invitation safely'],
   copied: ['已安全复制', 'Copied safely'],
   join: ['校验邀请', 'Validate invitation'], input: ['粘贴 S3 邀请字符串', 'Paste S3 invitation'],

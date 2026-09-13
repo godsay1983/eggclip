@@ -2,7 +2,7 @@ import type { SupportedLocale } from "$lib/i18n/types";
 
 export const zhCNText = {
   "relay.title": "S3 中转",
-  "relay.notice": "此面板需手动保存。加入空间后在首页手动收发，不自动轮询；局域网同步保持不变。测试会读写并删除随机测试对象，可能产生请求费用。",
+  "relay.notice": "保存配置后，到设备页创建邀请或加入空间。S3 与局域网模式互斥；测试会读写、删除随机测试对象，可能产生请求费用。",
   "relay.endpoint": "服务地址（HTTPS）",
   "relay.region": "区域",
   "relay.bucket": "存储桶",
@@ -10,7 +10,7 @@ export const zhCNText = {
   "relay.pathStyle": "路径式寻址",
   "relay.credentialsSaved": "凭据已安全保存；留空可保留。更换目标须重新填写 AK/SK。",
   "relay.credentialsNeeded": "请填写该专用前缀的受限 Access Key 和 Secret Key。",
-  "relay.enabled": "启用 S3 手动收发",
+  "relay.enabled": "启用 S3 同步",
   "relay.test": "测试已保存配置",
   "relay.disable": "关闭 S3",
   "relay.saved": "配置已安全保存；请到首页刷新 S3 配置并手动收发。",
@@ -71,7 +71,7 @@ export const zhCNText = {
   "settings.themeDark": "深色",
   "settings.language": "语言",
   "settings.languageHint": "切换后界面立即更新",
-  "settings.footnote": "只在局域网同步纯文本；设置和历史保存在本机。",
+  "settings.footnote": "仅同步纯文本；设置和历史保存在本机。",
   "settings.syncEnabled": "同步已开启",
   "settings.syncPaused": "同步已暂停",
   "clipboard.sendHarmony": "发送到 Harmony",
@@ -316,7 +316,7 @@ export type UiTextParameters = Readonly<Record<string, string | number>>;
 
 export const enUSText: Record<UiTextKey, string> = {
   "relay.title": "S3 relay",
-  "relay.notice": "Save this panel manually. After joining, use the manual homepage controls; there is no polling. LAN sync is unchanged. Tests create, read and delete a random probe object and may incur request charges.",
+  "relay.notice": "Save settings, then create an invitation or join a space in Devices. S3 and LAN are mutually exclusive. Tests create, read and delete a random probe object and may incur request charges.",
   "relay.endpoint": "Endpoint (HTTPS)",
   "relay.region": "Region",
   "relay.bucket": "Bucket",
@@ -324,7 +324,7 @@ export const enUSText: Record<UiTextKey, string> = {
   "relay.pathStyle": "Path-style addressing",
   "relay.credentialsSaved": "Credentials are securely stored. Leave blank to keep them; enter both keys again when changing the target.",
   "relay.credentialsNeeded": "Enter an Access Key and Secret Key restricted to this dedicated prefix.",
-  "relay.enabled": "Enable manual S3 transfer",
+  "relay.enabled": "Enable S3 sync",
   "relay.test": "Test saved settings",
   "relay.disable": "Disable S3",
   "relay.saved": "Settings saved securely. Refresh S3 settings on the homepage to transfer manually.",
@@ -356,7 +356,7 @@ export const enUSText: Record<UiTextKey, string> = {
   "settings.retention": "Maximum retention days", "settings.theme": "Theme",
   "settings.themeSystem": "System", "settings.themeLight": "Light", "settings.themeDark": "Dark",
   "settings.language": "Language", "settings.languageHint": "The interface updates immediately",
-  "settings.footnote": "Only plain text is synced over the local network. Settings and history stay on this device.",
+  "settings.footnote": "Only plain text is synced. Settings and history stay on this device.",
   "settings.syncEnabled": "Sync enabled", "settings.syncPaused": "Sync paused",
   "clipboard.sendHarmony": "Send to Harmony", "clipboard.current": "Current clipboard", "clipboard.emptyTitle": "Nothing to sync yet",
   "clipboard.plainText": "Plain text only", "clipboard.textBytes": "{count} bytes of text",

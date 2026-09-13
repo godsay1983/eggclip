@@ -107,6 +107,8 @@ describe('Harmony S3 enrollment readiness refresh',()=>{
   it('publishes readiness only after the joining device has imported the grant, not when requesting approval',async()=>{
     const bus=busFixture(),publish=vi.spyOn(bus,'publish');let phase='receiving';
     const sdk=load('store/S3JoinStore',{
+      '../services/pairing/PairingScanService':{PairingScanService:class{}},
+      '../services/relay/S3QrCollector':{S3QrCollector:class{reset(){} progress(){return '0/0';}}},
       '../data/repositories/LocalIdentityRdbRepository':{},'../services/crypto/LocalDeviceIdentityService':{},
       '../services/clipboard/ClipboardBridgeService':{ClipboardBridgeService:class{}},
       '../services/relay/S3EnrollmentNativeFactory':{},'../services/relay/S3BootstrapTransport':{},
