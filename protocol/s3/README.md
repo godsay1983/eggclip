@@ -1,6 +1,6 @@
 # S3 relay configuration contract
 
-Configuration, transport and invitation enrollment are implemented here; see [BOOTSTRAP.md](BOOTSTRAP.md). [OBJECTS.md](OBJECTS.md) defines the S3-05 encrypted event, paged index and ACK format, shared vectors and known-rollback checks. Upload/download transactions, scheduling and membership management remain S3-06/07/08 work. Do not upload WebSocket frames or plaintext using this module.
+Configuration, transport and invitation enrollment are implemented here; see [BOOTSTRAP.md](BOOTSTRAP.md). [OBJECTS.md](OBJECTS.md) defines the S3-05 encrypted event, paged index and ACK format, shared vectors and known-rollback checks. [TRANSFER.md](TRANSFER.md) describes the S3-06 durable transfer engine and its still-pending application integration. Scheduling and membership management remain S3-07/08 work. Do not upload WebSocket frames or plaintext using this module.
 
 S3-02 transport/signing APIs and isolated-test boundaries are described in [TRANSPORT.md](TRANSPORT.md); they do not enable application cloud sync yet.
 

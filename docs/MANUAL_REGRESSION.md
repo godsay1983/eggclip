@@ -6,6 +6,8 @@
 
 以下局域网验收仍对应现有版本。新增 S3 设置入口可保存、测试和关闭，尚未上传剪贴板；S3 真机/真实存储验收及完成条件统一见 [S3-10](S3中转同步ROADMAP.md)，不能用本清单已通过项替代。真机须运行 `S3RelayNative` 设备测试，核对 CryptoFramework 签名、XML 实体解析和独立 AssetStore 凭据读写；本地 SDK mock 和 HAP 构建成功不能替代。
 
+S3-06 服务层新增的 `relay_journal_rdb_reopens_and_rejects_stale_commit` 也需在真机执行：确认重新实例化后仍可读取、旧快照写入被拒绝，以及测试仅清理自身随机 namespace 的合成记录。该用例不是应用收发验收；当前尚未提供 S3 文本收发入口，详细边界见 [收发引擎说明](../protocol/s3/TRANSFER.md)。
+
 - Windows 与 HarmonyOS 设备位于同一可信 Wi-Fi。
 - Windows 防火墙允许 EggClip 在专用网络监听。
 - 正式同步使用已认证、应用层加密的可信会话；未认证 POC 只用于高级诊断。

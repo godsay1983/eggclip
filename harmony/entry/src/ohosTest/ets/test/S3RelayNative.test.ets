@@ -14,10 +14,28 @@ import { S3SpaceKeyHuksVault } from '../../../main/ets/services/relay/S3SpaceKey
 import { S3ObjectNativeCrypto } from '../../../main/ets/services/relay/S3ObjectNativeCrypto';
 import { S3ObjectProtocol, ObjectContext, parseObject, eventText } from '../../../main/ets/services/relay/S3ObjectProtocol';
 import { S3_OBJECT_EVENT, S3_OBJECT_INDEX, S3_OBJECT_ACK, S3_OBJECT_IDENTITY } from './S3ObjectVector';
+import { S3JournalRdbRepository } from '../../../main/ets/data/repositories/S3JournalRdbRepository';
+import { Journal, loadJournal, updateJournal } from '../../../main/ets/services/sync/S3Journal';
 
 // Requires a Harmony device runtime. Local Test SDK stubs return empty digests.
 export default function s3RelayNativeTest() {
   describe('S3RelayNative', () => {
+    it('relay_journal_rdb_reopens_and_rejects_stale_commit', 0, async () => {
+      const context=abilityDelegatorRegistry.getAbilityDelegator().getAppContext();
+      const namespace=util.generateRandomUUID(false);const store=new S3JournalRdbRepository(context,namespace);
+      try {
+        await updateJournal(store,async(s:Journal)=>{s.latest=S3_OBJECT_EVENT;});
+        const old=await store.read();
+        await updateJournal(store,async(s:Journal)=>{s.publishedSeq=2;});
+        let rejected=false;
+        try { await store.compareAndSet(old,old ?? ''); } catch (_) { rejected=true; }
+        expect(rejected).assertTrue();
+        const restored=(await loadJournal(new S3JournalRdbRepository(context,namespace))).state;
+        expect(restored.publishedSeq).assertEqual(2);expect(restored.latest).assertEqual(S3_OBJECT_EVENT);
+      } finally {
+        const db=await Database.getStore(context);await db.executeSql('DELETE FROM app_metadata WHERE key=?',[`s3_journal_v1:${namespace}`]);
+      }
+    });
     it('s3_object_vectors_decrypt_with_non_exportable_huks_root', 0, async () => {
       const ref = `huks://eggclip/space-key/${util.generateRandomUUID(false)}/v1`;
       const vault = new S3SpaceKeyHuksVault(); const root = new Uint8Array(32); root.fill(7);
