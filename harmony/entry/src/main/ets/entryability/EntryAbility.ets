@@ -11,10 +11,12 @@ import {
   APP_LOCALE_REVISION_STORAGE_KEY
 } from '../utils/AppLifecycle';
 import { getAppReviewPromptCoordinator } from '../services/review/AppReviewRuntime';
+import { S3PollingRuntime } from '../services/sync/S3PollingRuntime';
 
 const DOMAIN = 0x0000;
 
 export default class EntryAbility extends UIAbility {
+  private relayRuntime:S3PollingRuntime|null=null;
   private readonly discoveryListener = (snapshot: PocConnectionSnapshot): void => {
     pairingConnectionStore.updateTrustedDiscoveryCandidates(snapshot.discoveryCandidates);
   };
@@ -22,6 +24,7 @@ export default class EntryAbility extends UIAbility {
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     AppStorage.setOrCreate<boolean>(APP_FOREGROUND_STORAGE_KEY, false);
     AppStorage.setOrCreate<number>(APP_LOCALE_REVISION_STORAGE_KEY, 0);
+    this.relayRuntime=new S3PollingRuntime(this.context);
     // Trusted reconnect belongs to the ability lifecycle, not to the Devices
     // tab. Initialize it before the first page is shown and only connect while
     // the application is in the foreground.
@@ -38,6 +41,7 @@ export default class EntryAbility extends UIAbility {
   }
 
   onDestroy(): void {
+    this.relayRuntime?.dispose();this.relayRuntime=null;
     pocConnectionStore.unsubscribe(this.discoveryListener);
     pocConnectionStore.stopDiscovery();
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onDestroy');
@@ -68,6 +72,7 @@ export default class EntryAbility extends UIAbility {
   }
 
   onForeground(): void {
+    this.relayRuntime?.setForeground(true);
     pairingConnectionStore.setForeground(true);
     pocConnectionStore.startDiscovery();
     AppStorage.setOrCreate<boolean>(APP_FOREGROUND_STORAGE_KEY, true);
@@ -78,6 +83,7 @@ export default class EntryAbility extends UIAbility {
   }
 
   onBackground(): void {
+    this.relayRuntime?.setForeground(false);
     pocConnectionStore.stopDiscovery();
     pairingConnectionStore.setForeground(false);
     AppStorage.setOrCreate<boolean>(APP_FOREGROUND_STORAGE_KEY, false);

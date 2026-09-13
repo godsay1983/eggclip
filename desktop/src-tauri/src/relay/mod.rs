@@ -1,4 +1,4 @@
-//! Optional S3 relay infrastructure, not connected to clipboard scheduling yet.
+//! Optional S3 relay infrastructure. Automatic receive/retry never captures clipboard text.
 
 pub mod bootstrap;
 pub mod bootstrap_ledger;
@@ -10,6 +10,8 @@ pub mod joined;
 pub mod manual;
 pub mod objects;
 mod owner_space;
+mod polling;
+pub mod polling_runtime;
 pub mod settings;
 pub mod signing;
 pub mod transfer_context;

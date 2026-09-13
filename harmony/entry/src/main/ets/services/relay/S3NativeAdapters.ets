@@ -9,7 +9,9 @@ export class S3NativeCrypto implements S3Crypto {
   async sha256(bytes: Uint8Array): Promise<Uint8Array> {
     try {
       const md = cryptoFramework.createMd('SHA256');
-      await md.update({ data: bytes });
+      // Native Md.update rejects empty DataBlob, while SigV4 GET/LIST/HEAD
+      // require SHA-256 of an empty body. Finalize the untouched digest instead.
+      if (bytes.length > 0) await md.update({ data: bytes });
       const result = (await md.digest()).data;
       if (result.length !== 32) throw new S3Error('crypto');
       return result;

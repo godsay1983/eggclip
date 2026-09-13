@@ -1,5 +1,8 @@
 {
   "string": [
+    {"name":"relay_manual_crypto","value":"无法计算 S3 请求签名。待上传内容已保留，请更新应用后重试。"},
+    {"name":"relay_manual_unauthorized","value":"S3 拒绝请求，请检查凭据、权限和设备时间。待上传内容已保留。"},
+    {"name":"relay_manual_timeout","value":"S3 请求超时，待上传内容已保留，将自动重试。"},
     {"name":"relay_join_spaceKeyImport","value":"空间密钥导入失败。"},
     {"name":"relay_manual_spaceKeyImport","value":"空间密钥导入失败。"},
     {"name":"relay_join_spaceKeyImportAes","value":"HUKS 空间加密密钥导入失败。"},
@@ -32,8 +35,8 @@
     {"name":"relay_join_clipboardPermission","value":"未获得系统粘贴授权，请再次点击粘贴；确认按钮完整可见。"},
     {"name":"relay_join_foreground","value":"请回到应用前台后重新点击粘贴。"},
     {"name":"relay_join_working","value":"正在处理，请稍候…"},
-    {"name":"relay_manual_title","value":"S3 文本收发 · 手动"},
-    {"name":"relay_manual_notice","value":"仅使用此面板时通过 S3 收发，不自动轮询；原局域网同步保持不变。接收后请点复制。"},
+    {"name":"relay_manual_title","value":"S3 文本收发"},
+    {"name":"relay_manual_notice","value":"启用后在应用前台自动检查接收内容并重试待上传记录。发送需点粘贴，接收后请点复制；原局域网同步保持不变。"},
     {"name":"relay_manual_pending","value":"待上传"},
     {"name":"relay_manual_send","value":"粘贴系统剪贴板并发送到 S3"},
     {"name":"relay_manual_sync","value":"同步 / 重试"},

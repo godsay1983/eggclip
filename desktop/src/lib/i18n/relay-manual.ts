@@ -1,7 +1,7 @@
 import type { SupportedLocale } from './types';
 const labels={
-  title:['S3 文本收发 · 手动','S3 text transfer · Manual'],
-  notice:['仅点击下方按钮时通过 S3 收发，不自动轮询；原局域网同步保持不变。','S3 runs only when you use these controls. No automatic polling; LAN sync is unchanged.'],
+  title:['S3 文本收发','S3 text transfer'],
+  notice:['启用后自动检查接收内容并重试待上传记录，隐藏到托盘后继续运行。发送和复制仍需点击；原局域网同步保持不变。','When enabled, checks received content and retries queued uploads, including in the tray. Sending and copying remain manual; LAN sync is unchanged.'],
   send:['发送本机剪贴板到 S3','Send local clipboard to S3'],sync:['同步 / 重试','Sync / Retry'],refresh:['刷新配置与记录','Refresh settings and records'],copy:['复制','Copy'],
   pending:['待上传','Pending uploads'],received:['S3 接收记录','Received via S3'],empty:['暂无 S3 接收内容','No S3 content received'],busy:['处理中…','Working…'],
   ready:['已就绪','Ready'],notJoined:['请先在设置中启用 S3，并生成邀请或加入空间。','Enable S3 in settings and create an invitation or join a space first.'],

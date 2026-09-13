@@ -37,7 +37,11 @@ const optionsSeen: Options[] = [];
 const cryptoFramework = {
   createMd: () => {
     const hash = createHash('sha256');
-    return { update: async (v: { data: Uint8Array }) => { hash.update(v.data); }, digest: async () => ({ data: new Uint8Array(hash.digest()) }) };
+    return { update: async (v: { data: Uint8Array }) => {
+      // Match Harmony's native contract; Node accepts empty updates and hid this defect.
+      if(v.data.length===0)throw new Error('empty native digest update');
+      hash.update(v.data);
+    }, digest: async () => ({ data: new Uint8Array(hash.digest()) }) };
   },
   createSymKeyGenerator: () => ({ convertKey: async (v: { data: Uint8Array }) => ({ data: Buffer.from(v.data), clearMem() { this.data.fill(0); } }) }),
   createMac: () => {

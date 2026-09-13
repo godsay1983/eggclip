@@ -5,6 +5,16 @@ import type { RelayManualView } from './api/relay-manual';
 
 const view=(status='ready'):RelayManualView=>({configured:true,status,pending:0,received:[]});
 describe('explicit S3 application controls',()=>{
+  it('refreshes on native updates without network or clipboard access, and unsubscribes safely',async()=>{
+    const api={run:vi.fn(async()=>view()),copy:vi.fn(async()=>{})};const store=createRelayManualStore(api);
+    store.background('synced');await vi.waitFor(()=>expect(get(store).busy).toBe(false));
+    expect(api.run).toHaveBeenCalledWith('status');expect(get(store).view.status).toBe('synced');expect(api.copy).not.toHaveBeenCalled();
+    store.dispose();store.background('network');expect(api.run).toHaveBeenCalledOnce();
+  });
+  it('keeps a successful enqueue when a background sync already owns the network pass',async()=>{
+    const api={run:vi.fn(async(action:string)=>{if(action==='sync')throw 'busy';return {...view('queued'),pending:1};}),copy:vi.fn(async()=>{})};
+    const store=createRelayManualStore(api);await store.run('send');expect(get(store).view.status).toBe('queued');expect(get(store).view.pending).toBe(1);
+  });
   it('does not poll and status does not start network actions',async()=>{
     const api={run:vi.fn(async()=>view()),copy:vi.fn(async()=>{})};
     const store=createRelayManualStore(api);expect(api.run).not.toHaveBeenCalled();

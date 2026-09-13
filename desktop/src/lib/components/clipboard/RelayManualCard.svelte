@@ -3,9 +3,17 @@
   import { effectiveLocale } from '$lib/i18n';
   import { relayManualText } from '$lib/i18n/relay-manual';
   import { createRelayManualStore } from '$lib/stores/relay-manual';
+  import { listenRelayUpdates } from '$lib/api/relay-manual';
   const store=createRelayManualStore();
   $: label=(key:string)=>relayManualText($effectiveLocale,key);
-  onMount(()=>{void store.run('status');});
+  onMount(()=>{
+    let disposed=false;let off:(()=>void)|undefined;
+    void listenRelayUpdates(status=>store.background(status)).then(unlisten=>{
+      if(disposed)unlisten();else off=unlisten;
+    }).catch(()=>{});
+    void store.run('status');
+    return ()=>{disposed=true;off?.();store.dispose();};
+  });
 </script>
 <details class="relay-manual">
   <summary>{label('title')}</summary>

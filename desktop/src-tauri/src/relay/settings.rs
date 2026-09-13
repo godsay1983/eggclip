@@ -1,4 +1,4 @@
-//! Configuration is inert until the encrypted relay scheduler is implemented.
+//! Optional relay configuration, shared by enrollment and guarded receive/retry scheduling.
 use super::{
     client::{Condition, RelayError, S3Client},
     signing::Credentials,

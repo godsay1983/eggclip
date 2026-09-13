@@ -1,6 +1,6 @@
 # S3 settings and secure persistence
 
-S3-03 adds a bilingual setup panel, not a clipboard relay scheduler. The explicit enable preference is inert in this stage; LAN behavior is unchanged. There is no background S3 access on launch or clipboard access from a storage probe. S3-05/06/07 implement the encrypted transfer pipeline separately.
+S3-03 added the bilingual setup panel. S3-07 now uses its persisted enable preference for automatic receive and encrypted-outbox retries: desktop process lifetime, Harmony foreground only, also gated by the global sync preference. Disabled/unconfigured clients do not start transfer requests. Storage probes never access the clipboard. Automatic clipboard capture and live-versus-catch-up clipboard writes remain pending; LAN behavior is unchanged.
 
 ## Local record and commit boundary
 

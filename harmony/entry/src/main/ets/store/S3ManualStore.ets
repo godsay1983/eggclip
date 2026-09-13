@@ -3,6 +3,7 @@ import { ClipboardBridgeService } from '../services/clipboard/ClipboardBridgeSer
 import { S3ManualService, S3ManualView, emptyS3ManualView } from '../services/sync/S3ManualService';
 import { JoinError } from '../services/relay/S3BootstrapProtocol';
 import { settingsChangeStore } from './SettingsChangeStore';
+import { s3TransferChangeStore } from './S3TransferChangeStore';
 
 export class S3ManualStore {
   private service:S3ManualService;private clipboard:ClipboardBridgeService=new ClipboardBridgeService();
@@ -11,16 +12,23 @@ export class S3ManualStore {
   private active:()=>boolean;
   private revision:number=0;
   private refreshPending:boolean=false;
+  private transferStatus:string='';
+  private readonly transferListener=(status:string):void=>{
+    if(this.disposed)return;
+    this.transferStatus=status;this.refreshPending=true;
+    if(!this.busy && this.active()){this.refreshPending=false;this.run('status');}
+  };
   private readonly settingsListener=(_revision:number):void=>{this.refresh();};
   constructor(context:common.Context,active:()=>boolean,changed:(view:S3ManualView,busy:boolean)=>void){
     this.active=active;
     this.service=new S3ManualService(context,()=>!this.disposed && active());this.changed=changed;
     settingsChangeStore.subscribe(this.settingsListener);
+    s3TransferChangeStore.subscribe(this.transferListener);
   }
   private publish():void{if(!this.disposed)this.changed(this.view,this.busy);}
   refresh():void{
     if(this.disposed)return;
-    this.revision++;this.refreshPending=true;
+    this.revision++;this.refreshPending=true;this.transferStatus='';
     this.view=emptyS3ManualView('refreshing');this.publish();
     if(!this.busy && this.active()){this.refreshPending=false;this.run('status');}
   }
@@ -36,7 +44,9 @@ export class S3ManualStore {
       }
       const next=await this.service.run(action,text);
       if(this.disposed || revision!==this.revision)return;
-      this.view=next;this.publish();
+      this.view=next;
+      if(action==='status' && this.view.configured && this.transferStatus!=='')this.view.status=this.transferStatus;
+      this.transferStatus='';this.publish();
       if(action==='send' && this.view.status==='queued'){
         const synced=await this.service.run('sync');
         if(!this.disposed && revision===this.revision)this.view=synced;
@@ -44,6 +54,8 @@ export class S3ManualStore {
     }catch(e){
       if(this.disposed || revision!==this.revision)return;
       const status=e instanceof JoinError?e.code:'network';
+      // A background pass is already draining the durable queue; enqueue succeeded.
+      if(status==='busy' && action==='send' && this.view.status==='queued')return;
       if(status==='stale' || status==='notJoined' || status==='identity')this.view=emptyS3ManualView(status);
       else this.view={configured:this.view.configured,status,pending:this.view.pending,received:[]};
     }
@@ -59,5 +71,5 @@ export class S3ManualStore {
     catch(_){this.view.status='clipboard';}
     this.publish();
   }
-  dispose():void{this.disposed=true;this.revision++;this.refreshPending=false;settingsChangeStore.unsubscribe(this.settingsListener);this.view=emptyS3ManualView();}
+  dispose():void{this.disposed=true;this.revision++;this.refreshPending=false;settingsChangeStore.unsubscribe(this.settingsListener);s3TransferChangeStore.unsubscribe(this.transferListener);this.view=emptyS3ManualView();}
 }

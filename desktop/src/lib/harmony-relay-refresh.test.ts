@@ -21,20 +21,30 @@ function busFixture(){
 const settle=async()=>{for(let i=0;i<15;i++)await Promise.resolve();};
 
 function fixture(){
-  const bus=busFixture(),service=vi.fn(async(_action:string,_text?:string)=>view()),clipboard=vi.fn(async()=>({ok:true,text:'synthetic'}));
+  const bus=busFixture(),transferBus=load('store/S3TransferChangeStore',{}).s3TransferChangeStore,service=vi.fn(async(_action:string,_text?:string)=>view()),clipboard=vi.fn(async()=>({ok:true,text:'synthetic'}));
   const state={active:true};const snapshots:{view:View;busy:boolean}[]=[];
   const sdk=load('store/S3ManualStore',{
     '../services/sync/S3ManualService':{S3ManualService:class{run=service;},emptyS3ManualView:(status='ready')=>view(false,status)},
     '../services/clipboard/ClipboardBridgeService':{ClipboardBridgeService:class{readPlainTextAfterPasteButton=clipboard;}},
-    '../services/relay/S3BootstrapProtocol':{JoinError},'./SettingsChangeStore':{settingsChangeStore:bus}
+    '../services/relay/S3BootstrapProtocol':{JoinError},'./SettingsChangeStore':{settingsChangeStore:bus},
+    './S3TransferChangeStore':{s3TransferChangeStore:transferBus}
   });
   const Store=sdk.S3ManualStore as new(context:object,active:()=>boolean,changed:(view:View,busy:boolean)=>void)=>{
     refresh():void;run(action:string):Promise<void>;dispose():void;
   };
   const store=new Store({},()=>state.active,(v,busy)=>snapshots.push({view:v,busy}));
-  return {bus,service,clipboard,state,snapshots,store,last:()=>snapshots.at(-1)!};
+  return {bus,transferBus:transferBus as {publish(status:string):void},service,clipboard,state,snapshots,store,last:()=>snapshots.at(-1)!};
 }
 describe('Harmony S3 enrollment readiness refresh',()=>{
+  it('refreshes the mounted view after automatic receive without reading clipboard or starting another sync',async()=>{
+    const f=fixture();f.transferBus.publish('synced');await settle();
+    expect(f.service.mock.calls.map(c=>c[0])).toEqual(['status']);expect(f.last().view.status).toBe('synced');
+    expect(f.clipboard).not.toHaveBeenCalled();f.store.dispose();f.transferBus.publish('synced');await settle();expect(f.service).toHaveBeenCalledOnce();
+  });
+  it('keeps queued content when automatic sync already holds the network pass',async()=>{
+    const f=fixture();f.service.mockResolvedValueOnce({...view(true,'queued'),pending:1}).mockRejectedValueOnce(new JoinError('busy'));
+    await f.store.run('send');expect(f.last().view.status).toBe('queued');expect(f.last().view.pending).toBe(1);expect(f.last().busy).toBe(false);
+  });
   it('reloads the mounted homepage after a committed join without clipboard or network actions',async()=>{
     const f=fixture();f.service.mockResolvedValueOnce(view(false,'notJoined'));
     await f.store.run('status');expect(f.last().view.configured).toBe(false);

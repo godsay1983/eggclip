@@ -1,5 +1,8 @@
 {
   "string": [
+    {"name":"relay_manual_crypto","value":"Cannot compute the S3 request signature. Queued items are retained; update the app and retry."},
+    {"name":"relay_manual_unauthorized","value":"S3 rejected the request. Check credentials, permissions and device time. Queued items are retained."},
+    {"name":"relay_manual_timeout","value":"S3 request timed out. Queued items are retained and will be retried."},
     {"name":"relay_join_spaceKeyImport","value":"Space key import failed."},
     {"name":"relay_manual_spaceKeyImport","value":"Space key import failed."},
     {"name":"relay_join_spaceKeyImportAes","value":"HUKS encryption key import failed."},
@@ -32,8 +35,8 @@
     {"name":"relay_join_clipboardPermission","value":"System paste access was not granted. Tap Paste again with the button fully visible."},
     {"name":"relay_join_foreground","value":"Return to the app foreground and tap Paste again."},
     {"name":"relay_join_working","value":"Working…"},
-    {"name":"relay_manual_title","value":"S3 text transfer · Manual"},
-    {"name":"relay_manual_notice","value":"S3 runs only through these controls, without polling. LAN sync is unchanged. Tap Copy to use received text."},
+    {"name":"relay_manual_title","value":"S3 text transfer"},
+    {"name":"relay_manual_notice","value":"When enabled, checks received content and retries queued uploads while the app is in the foreground. Sending requires Paste; tap Copy to use received text. LAN sync is unchanged."},
     {"name":"relay_manual_pending","value":"Pending uploads"},
     {"name":"relay_manual_send","value":"Paste system clipboard and send to S3"},
     {"name":"relay_manual_sync","value":"Sync / Retry"},

@@ -1,0 +1,28 @@
+[
+  [
+    {"status":"synced","changed":true,"jitter":0,"delay":2500},
+    {"status":"synced","changed":false,"jitter":0,"delay":2500},
+    {"status":"synced","changed":false,"jitter":100,"delay":2600},
+    {"status":"synced","changed":false,"jitter":0,"delay":30000},
+    {"status":"synced","changed":true,"jitter":900,"delay":3000}
+  ],
+  [
+    {"status":"network","changed":false,"jitter":0,"delay":5000},
+    {"status":"network","changed":false,"jitter":0,"delay":10000},
+    {"status":"network","changed":false,"jitter":0,"delay":20000},
+    {"status":"network","changed":false,"jitter":0,"delay":40000},
+    {"status":"network","changed":false,"jitter":0,"delay":60000},
+    {"status":"network","changed":false,"jitter":500,"delay":60500},
+    {"status":"synced","changed":false,"jitter":0,"delay":2500},
+    {"status":"network","changed":false,"jitter":0,"delay":5000}
+  ],
+  [
+    {"status":"network","changed":false,"jitter":0,"delay":5000},
+    {"status":"paused","changed":false,"jitter":0,"delay":30000},
+    {"status":"network","changed":false,"jitter":0,"delay":5000},
+    {"status":"disabled","changed":false,"jitter":0,"delay":30000},
+    {"status":"notJoined","changed":false,"jitter":0,"delay":30000},
+    {"status":"busy","changed":false,"jitter":0,"delay":2500},
+    {"status":"stale","changed":false,"jitter":0,"delay":2500}
+  ]
+]

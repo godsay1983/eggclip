@@ -6,6 +6,7 @@ import { LocalIdentityRdbRepository } from '../../data/repositories/LocalIdentit
 import { LocalDeviceIdentityService } from '../crypto/LocalDeviceIdentityService';
 import { NativeTransfer, S3TransferNativeFactory } from '../relay/S3TransferNativeFactory';
 import { JoinError } from '../relay/S3BootstrapProtocol';
+import { S3Error } from '../relay/S3Protocol';
 import { eventText, parseObject } from '../relay/S3ObjectProtocol';
 import { Journal, loadJournal, updateJournal, retainReceived } from './S3Journal';
 import { S3SettingsRdbRepository } from '../../data/repositories/S3SettingsRdbRepository';
@@ -15,12 +16,20 @@ export interface S3ReceivedText { id:string; text:string; createdAt:number; devi
 export interface S3ManualView { configured:boolean; status:string; pending:number; received:S3ReceivedText[]; }
 export function emptyS3ManualView(status:string='ready'):S3ManualView{return {configured:false,status,pending:0,received:[]};}
 
-// A user-requested, bounded pass. It never reads or writes the system clipboard.
+// A bounded explicit or scheduled pass. It never reads or writes the system clipboard.
 export class S3ManualService {
+  private static syncing:boolean=false;
   private context:common.Context;private active:()=>boolean;
   constructor(context:common.Context,active:()=>boolean){this.context=context;this.active=active;}
   async run(action:string,text:string=''):Promise<S3ManualView>{
     if(action!=='status' && action!=='send' && action!=='sync')throw new JoinError('invalid');
+    if(action!=='sync')return this.perform(action,text);
+    if(S3ManualService.syncing)throw new JoinError('busy');
+    S3ManualService.syncing=true;
+    try{return await this.perform(action,text);}finally{S3ManualService.syncing=false;}
+  }
+  private async perform(action:string,text:string):Promise<S3ManualView>{
+    if(!this.active())throw new JoinError('stale');
     const relay=decodeRelaySettings(await new S3SettingsRdbRepository(this.context).read());
     if(relay.config===null)return emptyS3ManualView('notJoined');
     if(!relay.enabled)return emptyS3ManualView('disabled');
@@ -56,7 +65,7 @@ export class S3ManualService {
     let status='ready';
     if(action==='sync'){
       try{await this.sync(native,policy);status='synced';}
-      catch(e){if(e instanceof JoinError && e.code==='stale')throw e;status=e instanceof JoinError?e.code:'network';}
+      catch(e){if(e instanceof JoinError && e.code==='stale')throw e;status=e instanceof JoinError || e instanceof S3Error?e.code:'network';}
     }
     return this.view(native,status,policy);
   }

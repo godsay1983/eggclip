@@ -1,4 +1,4 @@
-//! Explicit native S3 operations. No polling, system clipboard overwrite, or LAN broadcast.
+//! Bounded S3 operations, called by explicit controls and the receive/retry scheduler.
 use super::{
     bootstrap::{fixed, JoinResult},
     client::S3Client,
@@ -110,7 +110,13 @@ pub async fn act(app: AppHandle, action: String) -> JoinResult<ManualView> {
     }
     // SQLite and key-store work run off the WebView/main thread, without a Send future borrowing SQLite.
     tauri::async_runtime::spawn_blocking(move || {
-        let _single = LOCK.try_lock().map_err(|_| "busy")?;
+        // Network work must not hold up a local clipboard enqueue or status read.
+        // Journal mutations are separately protected by CAS and SETTINGS_LOCK.
+        let _single = if action == "sync" {
+            Some(LOCK.try_lock().map_err(|_| "busy")?)
+        } else {
+            None
+        };
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()

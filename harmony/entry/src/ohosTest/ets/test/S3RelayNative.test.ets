@@ -22,6 +22,13 @@ import { TransferScope, transferNamespace } from '../../../main/ets/services/rel
 // Requires a Harmony device runtime. Local Test SDK stubs return empty digests.
 export default function s3RelayNativeTest() {
   describe('S3RelayNative', () => {
+    it('signs_empty_body_header_requests_with_native_crypto', 0, async () => {
+      const crypto=new S3NativeCrypto();
+      expect(hex(await crypto.sha256(new Uint8Array(0)))).assertEqual('e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855');
+      const signer=new S3Signer(crypto,{accessKey:'AKIAIOSFODNN7EXAMPLE',secretKey:'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY'},'us-east-1');
+      const request=await signer.sign('20130524T000000Z','GET',{host:'examplebucket.s3.amazonaws.com',path:'/test.txt'},'',new Uint8Array(0),[]);
+      expect(request.headers.some((h)=>h.name==='authorization')).assertTrue();
+    });
     it('transfer_namespace_matches_shared_scope_vector_with_native_hash', 0, async () => {
       const scope:TransferScope={config:{schemaVersion:1,endpoint:'https://s3.example.com',region:'us-east-1',bucket:'clip-test',prefix:'eggclip/',pathStyle:true},
         spaceId:'20000000-0000-4000-8000-000000000001',keyVersion:1,deviceId:'40000000-0000-4000-8000-000000000001',identity:'5_FioQvsVZr-oZXk3OhLaVaNXSywlj60RsBoXisX8vA'};

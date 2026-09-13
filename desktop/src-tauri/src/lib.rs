@@ -62,6 +62,7 @@ pub fn run() {
             tray::refresh_status(app.handle());
             tray::start_status_task(app.handle().clone());
             clipboard::start_clipboard_monitor(app.handle().clone());
+            relay::polling_runtime::start(app.handle().clone());
             pairing::start_pairing_invitation_expiry_task(app.handle().clone());
             Ok(())
         })
