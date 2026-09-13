@@ -1,0 +1,566 @@
+[
+  {
+    "name": "https_dns",
+    "config": {
+      "schemaVersion": 1,
+      "endpoint": "https://s3.example.com",
+      "region": "us-east-1",
+      "bucket": "clip-test",
+      "prefix": "eggclip/",
+      "pathStyle": true
+    },
+    "expected": "ok"
+  },
+  {
+    "name": "path_style_port",
+    "config": {
+      "schemaVersion": 1,
+      "endpoint": "https://192.168.1.8:9000/",
+      "region": "us-east-1",
+      "bucket": "clip-test",
+      "prefix": "eggclip/",
+      "pathStyle": true
+    },
+    "expected": "ok"
+  },
+  {
+    "name": "virtual_host_style",
+    "config": {
+      "schemaVersion": 1,
+      "endpoint": "https://s3.example.com",
+      "region": "us-east-1",
+      "bucket": "clip-test",
+      "prefix": "eggclip/family_1/",
+      "pathStyle": false
+    },
+    "expected": "ok"
+  },
+  {
+    "name": "future_version",
+    "config": {
+      "schemaVersion": 2,
+      "endpoint": "https://s3.example.com",
+      "region": "us-east-1",
+      "bucket": "clip-test",
+      "prefix": "eggclip/",
+      "pathStyle": true
+    },
+    "expected": "version"
+  },
+  {
+    "name": "http_forbidden",
+    "config": {
+      "schemaVersion": 1,
+      "endpoint": "http://s3.example.com",
+      "region": "us-east-1",
+      "bucket": "clip-test",
+      "prefix": "eggclip/",
+      "pathStyle": true
+    },
+    "expected": "endpoint"
+  },
+  {
+    "name": "credentials_in_url",
+    "config": {
+      "schemaVersion": 1,
+      "endpoint": "https://user:password@s3.example.com",
+      "region": "us-east-1",
+      "bucket": "clip-test",
+      "prefix": "eggclip/",
+      "pathStyle": true
+    },
+    "expected": "endpoint"
+  },
+  {
+    "name": "query_forbidden",
+    "config": {
+      "schemaVersion": 1,
+      "endpoint": "https://s3.example.com/?token=synthetic",
+      "region": "us-east-1",
+      "bucket": "clip-test",
+      "prefix": "eggclip/",
+      "pathStyle": true
+    },
+    "expected": "endpoint"
+  },
+  {
+    "name": "fragment_forbidden",
+    "config": {
+      "schemaVersion": 1,
+      "endpoint": "https://s3.example.com/#x",
+      "region": "us-east-1",
+      "bucket": "clip-test",
+      "prefix": "eggclip/",
+      "pathStyle": true
+    },
+    "expected": "endpoint"
+  },
+  {
+    "name": "path_forbidden",
+    "config": {
+      "schemaVersion": 1,
+      "endpoint": "https://s3.example.com/api",
+      "region": "us-east-1",
+      "bucket": "clip-test",
+      "prefix": "eggclip/",
+      "pathStyle": true
+    },
+    "expected": "endpoint"
+  },
+  {
+    "name": "ipv6_not_supported",
+    "config": {
+      "schemaVersion": 1,
+      "endpoint": "https://[::1]:9000",
+      "region": "us-east-1",
+      "bucket": "clip-test",
+      "prefix": "eggclip/",
+      "pathStyle": true
+    },
+    "expected": "endpoint"
+  },
+  {
+    "name": "bad_port",
+    "config": {
+      "schemaVersion": 1,
+      "endpoint": "https://s3.example.com:65536",
+      "region": "us-east-1",
+      "bucket": "clip-test",
+      "prefix": "eggclip/",
+      "pathStyle": true
+    },
+    "expected": "endpoint"
+  },
+  {
+    "name": "zero_port",
+    "config": {
+      "schemaVersion": 1,
+      "endpoint": "https://s3.example.com:0",
+      "region": "us-east-1",
+      "bucket": "clip-test",
+      "prefix": "eggclip/",
+      "pathStyle": true
+    },
+    "expected": "endpoint"
+  },
+  {
+    "name": "empty_port",
+    "config": {
+      "schemaVersion": 1,
+      "endpoint": "https://s3.example.com:",
+      "region": "us-east-1",
+      "bucket": "clip-test",
+      "prefix": "eggclip/",
+      "pathStyle": true
+    },
+    "expected": "endpoint"
+  },
+  {
+    "name": "extra_colon",
+    "config": {
+      "schemaVersion": 1,
+      "endpoint": "https://s3.example.com:443:12",
+      "region": "us-east-1",
+      "bucket": "clip-test",
+      "prefix": "eggclip/",
+      "pathStyle": true
+    },
+    "expected": "endpoint"
+  },
+  {
+    "name": "invalid_ipv4",
+    "config": {
+      "schemaVersion": 1,
+      "endpoint": "https://256.1.1.1",
+      "region": "us-east-1",
+      "bucket": "clip-test",
+      "prefix": "eggclip/",
+      "pathStyle": true
+    },
+    "expected": "endpoint"
+  },
+  {
+    "name": "ambiguous_ipv4",
+    "config": {
+      "schemaVersion": 1,
+      "endpoint": "https://0127.0.0.1",
+      "region": "us-east-1",
+      "bucket": "clip-test",
+      "prefix": "eggclip/",
+      "pathStyle": true
+    },
+    "expected": "endpoint"
+  },
+  {
+    "name": "missing_ipv4_octet",
+    "config": {
+      "schemaVersion": 1,
+      "endpoint": "https://127.1",
+      "region": "us-east-1",
+      "bucket": "clip-test",
+      "prefix": "eggclip/",
+      "pathStyle": true
+    },
+    "expected": "endpoint"
+  },
+  {
+    "name": "whitespace_url",
+    "config": {
+      "schemaVersion": 1,
+      "endpoint": " https://s3.example.com",
+      "region": "us-east-1",
+      "bucket": "clip-test",
+      "prefix": "eggclip/",
+      "pathStyle": true
+    },
+    "expected": "endpoint"
+  },
+  {
+    "name": "host_newline",
+    "config": {
+      "schemaVersion": 1,
+      "endpoint": "https://example.com\n",
+      "region": "us-east-1",
+      "bucket": "clip-test",
+      "prefix": "eggclip/",
+      "pathStyle": true
+    },
+    "expected": "endpoint"
+  },
+  {
+    "name": "host_leading_hyphen",
+    "config": {
+      "schemaVersion": 1,
+      "endpoint": "https://-example.com",
+      "region": "us-east-1",
+      "bucket": "clip-test",
+      "prefix": "eggclip/",
+      "pathStyle": true
+    },
+    "expected": "endpoint"
+  },
+  {
+    "name": "host_empty_label",
+    "config": {
+      "schemaVersion": 1,
+      "endpoint": "https://s3..example.com",
+      "region": "us-east-1",
+      "bucket": "clip-test",
+      "prefix": "eggclip/",
+      "pathStyle": true
+    },
+    "expected": "endpoint"
+  },
+  {
+    "name": "host_unicode",
+    "config": {
+      "schemaVersion": 1,
+      "endpoint": "https://示例.com",
+      "region": "us-east-1",
+      "bucket": "clip-test",
+      "prefix": "eggclip/",
+      "pathStyle": true
+    },
+    "expected": "endpoint"
+  },
+  {
+    "name": "oversized_label",
+    "config": {
+      "schemaVersion": 1,
+      "endpoint": "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.com",
+      "region": "us-east-1",
+      "bucket": "clip-test",
+      "prefix": "eggclip/",
+      "pathStyle": true
+    },
+    "expected": "endpoint"
+  },
+  {
+    "name": "percent_host",
+    "config": {
+      "schemaVersion": 1,
+      "endpoint": "https://s3%2eexample.com",
+      "region": "us-east-1",
+      "bucket": "clip-test",
+      "prefix": "eggclip/",
+      "pathStyle": true
+    },
+    "expected": "endpoint"
+  },
+  {
+    "name": "empty_region",
+    "config": {
+      "schemaVersion": 1,
+      "endpoint": "https://s3.example.com",
+      "region": "",
+      "bucket": "clip-test",
+      "prefix": "eggclip/",
+      "pathStyle": true
+    },
+    "expected": "region"
+  },
+  {
+    "name": "region_spaces",
+    "config": {
+      "schemaVersion": 1,
+      "endpoint": "https://s3.example.com",
+      "region": "us east",
+      "bucket": "clip-test",
+      "prefix": "eggclip/",
+      "pathStyle": true
+    },
+    "expected": "region"
+  },
+  {
+    "name": "region_newline",
+    "config": {
+      "schemaVersion": 1,
+      "endpoint": "https://s3.example.com",
+      "region": "us-east-1\n",
+      "bucket": "clip-test",
+      "prefix": "eggclip/",
+      "pathStyle": true
+    },
+    "expected": "region"
+  },
+  {
+    "name": "oversize_region",
+    "config": {
+      "schemaVersion": 1,
+      "endpoint": "https://s3.example.com",
+      "region": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "bucket": "clip-test",
+      "prefix": "eggclip/",
+      "pathStyle": true
+    },
+    "expected": "region"
+  },
+  {
+    "name": "uppercase_bucket",
+    "config": {
+      "schemaVersion": 1,
+      "endpoint": "https://s3.example.com",
+      "region": "us-east-1",
+      "bucket": "MyBucket",
+      "prefix": "eggclip/",
+      "pathStyle": true
+    },
+    "expected": "bucket"
+  },
+  {
+    "name": "short_bucket",
+    "config": {
+      "schemaVersion": 1,
+      "endpoint": "https://s3.example.com",
+      "region": "us-east-1",
+      "bucket": "ab",
+      "prefix": "eggclip/",
+      "pathStyle": true
+    },
+    "expected": "bucket"
+  },
+  {
+    "name": "numeric_bucket",
+    "config": {
+      "schemaVersion": 1,
+      "endpoint": "https://s3.example.com",
+      "region": "us-east-1",
+      "bucket": "12345",
+      "prefix": "eggclip/",
+      "pathStyle": true
+    },
+    "expected": "bucket"
+  },
+  {
+    "name": "bucket_ipv4",
+    "config": {
+      "schemaVersion": 1,
+      "endpoint": "https://s3.example.com",
+      "region": "us-east-1",
+      "bucket": "127.0.0.1",
+      "prefix": "eggclip/",
+      "pathStyle": true
+    },
+    "expected": "bucket"
+  },
+  {
+    "name": "bucket_double_dot",
+    "config": {
+      "schemaVersion": 1,
+      "endpoint": "https://s3.example.com",
+      "region": "us-east-1",
+      "bucket": "clip..test",
+      "prefix": "eggclip/",
+      "pathStyle": true
+    },
+    "expected": "bucket"
+  },
+  {
+    "name": "bucket_dot_hyphen",
+    "config": {
+      "schemaVersion": 1,
+      "endpoint": "https://s3.example.com",
+      "region": "us-east-1",
+      "bucket": "clip.-test",
+      "prefix": "eggclip/",
+      "pathStyle": true
+    },
+    "expected": "bucket"
+  },
+  {
+    "name": "bucket_hyphen_dot",
+    "config": {
+      "schemaVersion": 1,
+      "endpoint": "https://s3.example.com",
+      "region": "us-east-1",
+      "bucket": "clip-.test",
+      "prefix": "eggclip/",
+      "pathStyle": true
+    },
+    "expected": "bucket"
+  },
+  {
+    "name": "bucket_underscore",
+    "config": {
+      "schemaVersion": 1,
+      "endpoint": "https://s3.example.com",
+      "region": "us-east-1",
+      "bucket": "clip_test",
+      "prefix": "eggclip/",
+      "pathStyle": true
+    },
+    "expected": "bucket"
+  },
+  {
+    "name": "bucket_newline",
+    "config": {
+      "schemaVersion": 1,
+      "endpoint": "https://s3.example.com",
+      "region": "us-east-1",
+      "bucket": "clip-test\n",
+      "prefix": "eggclip/",
+      "pathStyle": true
+    },
+    "expected": "bucket"
+  },
+  {
+    "name": "long_bucket",
+    "config": {
+      "schemaVersion": 1,
+      "endpoint": "https://s3.example.com",
+      "region": "us-east-1",
+      "bucket": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "prefix": "eggclip/",
+      "pathStyle": true
+    },
+    "expected": "bucket"
+  },
+  {
+    "name": "wrong_namespace",
+    "config": {
+      "schemaVersion": 1,
+      "endpoint": "https://s3.example.com",
+      "region": "us-east-1",
+      "bucket": "clip-test",
+      "prefix": "eggdone/",
+      "pathStyle": true
+    },
+    "expected": "prefix"
+  },
+  {
+    "name": "traversal",
+    "config": {
+      "schemaVersion": 1,
+      "endpoint": "https://s3.example.com",
+      "region": "us-east-1",
+      "bucket": "clip-test",
+      "prefix": "eggclip/../",
+      "pathStyle": true
+    },
+    "expected": "prefix"
+  },
+  {
+    "name": "empty_segment",
+    "config": {
+      "schemaVersion": 1,
+      "endpoint": "https://s3.example.com",
+      "region": "us-east-1",
+      "bucket": "clip-test",
+      "prefix": "eggclip//",
+      "pathStyle": true
+    },
+    "expected": "prefix"
+  },
+  {
+    "name": "percent_segment",
+    "config": {
+      "schemaVersion": 1,
+      "endpoint": "https://s3.example.com",
+      "region": "us-east-1",
+      "bucket": "clip-test",
+      "prefix": "eggclip/%2e%2e/",
+      "pathStyle": true
+    },
+    "expected": "prefix"
+  },
+  {
+    "name": "missing_trailing_slash",
+    "config": {
+      "schemaVersion": 1,
+      "endpoint": "https://s3.example.com",
+      "region": "us-east-1",
+      "bucket": "clip-test",
+      "prefix": "eggclip/family",
+      "pathStyle": true
+    },
+    "expected": "prefix"
+  },
+  {
+    "name": "unicode_prefix",
+    "config": {
+      "schemaVersion": 1,
+      "endpoint": "https://s3.example.com",
+      "region": "us-east-1",
+      "bucket": "clip-test",
+      "prefix": "eggclip/家庭/",
+      "pathStyle": true
+    },
+    "expected": "prefix"
+  },
+  {
+    "name": "prefix_newline",
+    "config": {
+      "schemaVersion": 1,
+      "endpoint": "https://s3.example.com",
+      "region": "us-east-1",
+      "bucket": "clip-test",
+      "prefix": "eggclip/family\n/",
+      "pathStyle": true
+    },
+    "expected": "prefix"
+  },
+  {
+    "name": "oversize_prefix",
+    "config": {
+      "schemaVersion": 1,
+      "endpoint": "https://s3.example.com",
+      "region": "us-east-1",
+      "bucket": "clip-test",
+      "prefix": "eggclip/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/",
+      "pathStyle": true
+    },
+    "expected": "prefix"
+  },
+  {
+    "name": "error_priority",
+    "config": {
+      "schemaVersion": 9,
+      "endpoint": "bad",
+      "region": "",
+      "bucket": "clip-test",
+      "prefix": "eggclip/",
+      "pathStyle": true
+    },
+    "expected": "version"
+  }
+]

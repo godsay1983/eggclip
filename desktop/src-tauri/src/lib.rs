@@ -11,6 +11,7 @@ pub mod i18n;
 pub mod identity;
 pub mod pairing;
 pub mod protocol;
+pub mod relay;
 pub mod secret_store;
 pub mod settings;
 pub mod storage;

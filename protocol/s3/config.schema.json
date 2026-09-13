@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "EggClip S3 non-secret configuration v1",
+  "description": "Structural contract; endpoint, bucket and prefix additionally require the semantic validator documented in README.md.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "endpoint", "region", "bucket", "prefix", "pathStyle"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "endpoint": { "type": "string", "minLength": 9, "maxLength": 300, "pattern": "^https://" },
+    "region": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9-]+$" },
+    "bucket": { "type": "string", "minLength": 3, "maxLength": 63, "pattern": "^[a-z0-9][a-z0-9.-]*[a-z0-9]$" },
+    "prefix": { "type": "string", "maxLength": 128, "pattern": "^eggclip/([A-Za-z0-9_-]+/)*$" },
+    "pathStyle": { "type": "boolean" }
+  }
+}

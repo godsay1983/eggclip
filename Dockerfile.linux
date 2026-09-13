@@ -54,6 +54,7 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
 
 COPY LICENSE ./LICENSE
 COPY protocol ./protocol
+COPY harmony/entry/src/main/ets/models/S3RelayConfig.ets ./harmony/entry/src/main/ets/models/S3RelayConfig.ets
 COPY desktop ./desktop
 
 RUN cd desktop \

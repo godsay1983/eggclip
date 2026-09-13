@@ -7,8 +7,16 @@
 !protocol/
 !protocol/**
 
+# Pure ArkTS contract consumed by the desktop cross-language host tests only.
+!harmony/
+!harmony/entry/
+!harmony/entry/src/
+!harmony/entry/src/main/
+!harmony/entry/src/main/ets/
+!harmony/entry/src/main/ets/models/
+!harmony/entry/src/main/ets/models/S3RelayConfig.ets
+
 desktop/node_modules/
 desktop/.svelte-kit/
 desktop/build/
 desktop/src-tauri/target/
-

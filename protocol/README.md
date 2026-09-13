@@ -1,5 +1,7 @@
 # EggClip Protocol v1
 
+Optional S3 relay development has a separate [configuration contract](s3/README.md). Its persistent-object protocol is not WebSocket v1; existing LAN compatibility is unchanged.
+
 EggClip v1 protocol is a local-network, paired-device clipboard sync protocol. mDNS only discovers candidate addresses. Trust is established by pairing, device identity signatures, and authenticated encrypted sessions.
 
 ## Scope

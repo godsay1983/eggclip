@@ -1,5 +1,7 @@
 # EggClip（蛋定 Clip）
 
+可选 S3 加密中转正在开发，当前尚未提供 S3 收发入口。范围及进度见 [S3 实现方案](docs/S3中转同步实现方案.md) 和 [固定 Roadmap](docs/S3中转同步ROADMAP.md)。
+
 EggClip 是纯局域网剪贴板同步工具。Windows 桌面端负责自动监听和同步，HarmonyOS 端在前台连接，并通过系统授权操作发送或复制文本。
 
 Windows 桌面端和 HarmonyOS 手机/平板均支持简体中文、English 和跟随系统。语言偏好只保存在本机，不进入同步协议，也不会改变剪贴板正文、设备身份、确认码或密钥。
