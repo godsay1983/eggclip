@@ -3,6 +3,11 @@ use serde_json::Value;
 use tauri::{AppHandle, State};
 
 #[tauri::command]
+pub async fn copy_s3_received_text(app: AppHandle, id: String) -> Result<(), &'static str> {
+    crate::relay::manual::copy_received(app, id).await
+}
+
+#[tauri::command]
 pub async fn s3_manual_action(
     app: AppHandle,
     action: String,

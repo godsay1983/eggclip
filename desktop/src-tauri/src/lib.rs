@@ -61,6 +61,7 @@ pub fn run() {
             tray::setup_tray(app.handle())?;
             tray::refresh_status(app.handle());
             tray::start_status_task(app.handle().clone());
+            relay::capture::start(app.handle().clone());
             clipboard::start_clipboard_monitor(app.handle().clone());
             relay::polling_runtime::start(app.handle().clone());
             pairing::start_pairing_invitation_expiry_task(app.handle().clone());
@@ -106,6 +107,7 @@ pub fn run() {
             commands::load_s3_settings,
             commands::s3_enrollment_action,
             commands::s3_manual_action,
+            commands::copy_s3_received_text,
             commands::save_s3_settings,
             commands::disable_s3_settings,
             commands::test_s3_settings,

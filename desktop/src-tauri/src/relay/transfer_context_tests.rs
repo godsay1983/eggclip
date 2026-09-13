@@ -96,6 +96,98 @@ fn request(
     (r, binding)
 }
 #[test]
+fn captured_text_is_encrypted_and_durable_without_network_or_history() {
+    use crate::{
+        storage::{relay_journal::SqliteJournal, repositories::SettingsRepository},
+        sync::relay_journal,
+    };
+    let (mut db, vault, local, _, _) = fixture();
+    let context = restore(&db, &vault, &local).unwrap().unwrap();
+    let mut policy = crate::sync::AppSettings::default();
+    policy.history_enabled = false;
+    SettingsRepository::new(&db)
+        .save_app_settings(&policy, 1)
+        .unwrap();
+    super::super::manual::enqueue_text(&mut db, &context, &policy, "synthetic captured first")
+        .unwrap();
+    super::super::manual::enqueue_text(&mut db, &context, &policy, "synthetic captured second")
+        .unwrap();
+    let journal = || {
+        relay_journal::load(&SqliteJournal {
+            db: &db,
+            namespace: &context.namespace,
+        })
+        .unwrap()
+        .1
+    };
+    let state = journal();
+    assert_eq!(state.outbox.len(), 2);
+    assert!(state.history.is_empty());
+    assert!(!serde_json::to_string(&state)
+        .unwrap()
+        .contains("synthetic captured"));
+    let first = crate::relay::objects::parse_object(&state.outbox[0].event).unwrap();
+    let second = crate::relay::objects::parse_object(&state.outbox[1].event).unwrap();
+    assert!(first.header.revision < second.header.revision);
+    let (_, plaintext) = crate::relay::objects::open_event(
+        &state.outbox[0].event,
+        &crate::relay::objects::ObjectContext {
+            kind: "event".into(),
+            space_id: context.scope.space_id.clone(),
+            key_version: context.scope.key_version,
+            device_id: context.scope.device_id.clone(),
+            object_id: first.header.object_id,
+            identity: context.identity.public_key(),
+        },
+        &context.root,
+        crate::settings::now_ms().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        crate::crypto::decode_base64url(&plaintext.text_base64).unwrap(),
+        b"synthetic captured first"
+    );
+    policy.sync_enabled = false;
+    SettingsRepository::new(&db)
+        .save_app_settings(&policy, 2)
+        .unwrap();
+    assert_eq!(
+        super::super::manual::enqueue_text(&mut db, &context, &policy, "paused"),
+        Err("paused")
+    );
+    policy.sync_enabled = true;
+    SettingsRepository::new(&db)
+        .save_app_settings(&policy, 3)
+        .unwrap();
+    assert_eq!(
+        super::super::manual::enqueue_text(
+            &mut db,
+            &context,
+            &policy,
+            "eggclip-s3://join/synthetic"
+        ),
+        Err("clipboard")
+    );
+    let raw = db.read().unwrap().unwrap();
+    db.write(&raw.replace("\"generation\":1", "\"generation\":2"))
+        .unwrap();
+    assert_eq!(
+        super::super::manual::enqueue_text(&mut db, &context, &policy, "old target"),
+        Err("stale")
+    );
+    assert_eq!(
+        relay_journal::load(&SqliteJournal {
+            db: &db,
+            namespace: &context.namespace
+        })
+        .unwrap()
+        .1
+        .outbox
+        .len(),
+        2
+    );
+}
+#[test]
 fn approval_and_member_commit_are_atomic_and_retry_is_idempotent() {
     let (mut db, vault, local, owner, now) = fixture();
     let (r, binding) = request(&owner, now, 12, uuid::Uuid::new_v4().to_string());

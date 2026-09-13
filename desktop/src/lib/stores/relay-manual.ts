@@ -47,6 +47,6 @@ export function createRelayManualStore(api=relayManualApi){
   },dispose(){disposed=true;pendingStatus=undefined;},async copy(id:string){
     if(disposed)return;
     const item=view.received.find(v=>v.id===id);if(!item)return;
-    try{await api.copy(item.text);view={...view,status:'copied'};}catch(_){view={...view,status:'clipboard'};}publish();
+    try{await api.copy(item.id);view={...view,status:'copied'};}catch(_){view={...view,status:'clipboard'};}publish();
   }};
 }

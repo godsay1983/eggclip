@@ -3,6 +3,10 @@ use super::{manual, polling::Polling, settings};
 use crate::storage::repositories::SettingsRepository;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
+static WAKE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(super) fn wake() {
+    WAKE.store(true, std::sync::atomic::Ordering::Release);
+}
 
 fn scope(app: &AppHandle) -> Result<Option<String>, &'static str> {
     let db = settings::database(app)?;
@@ -85,7 +89,9 @@ pub fn start(app: AppHandle) {
                 policy = Polling::default();
                 due = Instant::now();
             }
-            if current.is_some() && Instant::now() >= due {
+            if current.is_some()
+                && (WAKE.swap(false, std::sync::atomic::Ordering::AcqRel) || Instant::now() >= due)
+            {
                 let result = manual::act(app.clone(), "sync".into()).await;
                 let (status, fingerprint) = match &result {
                     Ok(view) => (

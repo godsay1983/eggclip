@@ -9,6 +9,9 @@ use std::{
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
+#[cfg(any(target_os = "windows", test))]
+mod monitor_state;
+
 #[cfg(target_os = "windows")]
 use arboard::SetExtWindows;
 
@@ -308,13 +311,35 @@ pub fn start_clipboard_monitor(app: AppHandle) {
                     return;
                 }
             };
+            let mut changes = monitor_state::CaptureSequence::new(clipboard_sequence());
             loop {
-                match monitor.recv() {
-                    Ok(true) => {
+                // Pump the listener without blocking retry of a busy/temporarily unreadable copy.
+                // Only the sequence number is polled; unchanged clipboard text is never reread.
+                match monitor.try_recv() {
+                    Ok(_) => {
+                        std::thread::sleep(Duration::from_millis(50));
+                        let sequence = clipboard_sequence();
+                        if !changes.should_read(sequence) {
+                            continue;
+                        }
                         let monitored = match read_clipboard_text_for_monitor() {
                             Ok(monitored) => monitored,
-                            Err(_) => continue,
+                            Err(_) => {
+                                if changes.exhausted() {
+                                    let _ = monitor_app.emit(
+                                        "clipboard://monitor-error",
+                                        "剪贴板暂时无法读取，请重新复制文本",
+                                    );
+                                }
+                                continue;
+                            }
                         };
+                        // A newer copy or delayed render may change the sequence during the read.
+                        // Retry its complete text plus permission markers rather than mixing copies.
+                        if clipboard_sequence() != sequence {
+                            continue;
+                        }
+                        changes.consumed();
 
                         let source = match classify_monitored_update(&monitor_app, &monitored.item)
                         {
@@ -343,7 +368,6 @@ pub fn start_clipboard_monitor(app: AppHandle) {
                             },
                         );
                     }
-                    Ok(false) => break,
                     Err(error) => {
                         let _ = monitor_app.emit(
                             "clipboard://monitor-error",
@@ -409,7 +433,12 @@ pub fn start_clipboard_monitor(app: AppHandle) {
                     return;
                 }
             };
-            let mut last_digest: Option<u64> = None;
+            // Establish the startup baseline without publishing pre-existing clipboard content.
+            let mut last_digest = clipboard
+                .get_text()
+                .ok()
+                .and_then(|text| ClipboardText::parse(text).ok())
+                .map(|item| item.digest());
             loop {
                 std::thread::sleep(LINUX_POLL_INTERVAL);
                 // Empty or non-text clipboard content arrives as an error here.

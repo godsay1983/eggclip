@@ -224,18 +224,24 @@ pub fn save_settings(
     enabled: bool,
 ) -> Result<SettingsView, &'static str> {
     let _guard = SETTINGS_LOCK.lock().map_err(|_| "storage")?;
-    save(
+    let result = save(
         &database(&app)?,
         &mut platform_secret_store(),
         generation,
         config,
         input,
         enabled,
-    )
+    );
+    drop(_guard);
+    super::capture::refresh(&app);
+    result
 }
 pub fn disable_settings(app: AppHandle, generation: u32) -> Result<SettingsView, &'static str> {
     let _guard = SETTINGS_LOCK.lock().map_err(|_| "storage")?;
-    disable(&database(&app)?, &platform_secret_store(), generation)
+    let result = disable(&database(&app)?, &platform_secret_store(), generation);
+    drop(_guard);
+    super::capture::refresh(&app);
+    result
 }
 
 pub async fn test_settings(app: AppHandle, generation: u32) -> Result<(), &'static str> {

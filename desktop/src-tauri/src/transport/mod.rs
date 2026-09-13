@@ -811,18 +811,16 @@ fn broadcast_poc_clipboard_item_with_runtime(
 /// Schedules post-commit ITEM_LIVE processing outside the Windows clipboard
 /// listener. A local copy must never wait for database or network work.
 pub fn schedule_authenticated_local_clipboard(app: &AppHandle, item: ClipboardText) {
-    let worker_app = app.clone();
-    let _ = std::thread::Builder::new()
-        .name("eggclip-authenticated-item-live".to_owned())
-        .spawn(move || {
-            let (status, sent_peers) =
-                persist_and_broadcast_authenticated_local_clipboard(&worker_app, &item)
-                    .unwrap_or((AuthenticatedLocalBroadcastStatus::Failed, 0));
-            let _ = worker_app.emit(
-                "transport://authenticated-local-broadcast",
-                AuthenticatedLocalBroadcastEvent { status, sent_peers },
-            );
-        });
+    crate::relay::capture::schedule(app, item);
+}
+
+pub(crate) fn dispatch_authenticated_local_clipboard(app: &AppHandle, item: &ClipboardText) {
+    let (status, sent_peers) = persist_and_broadcast_authenticated_local_clipboard(app, item)
+        .unwrap_or((AuthenticatedLocalBroadcastStatus::Failed, 0));
+    let _ = app.emit(
+        "transport://authenticated-local-broadcast",
+        AuthenticatedLocalBroadcastEvent { status, sent_peers },
+    );
 }
 
 fn persist_and_broadcast_authenticated_local_clipboard(
@@ -937,7 +935,10 @@ pub fn send_authenticated_clipboard_text(app: AppHandle, text: String) -> Result
     Ok(sent_peers)
 }
 
-fn persist_local_history_fallback(app: &AppHandle, item: &ClipboardText) -> Result<(), ()> {
+pub(crate) fn persist_local_history_fallback(
+    app: &AppHandle,
+    item: &ClipboardText,
+) -> Result<(), ()> {
     let path = database_path(app).map_err(|_| ())?;
     let captured_at = now_ms().map_err(|_| ())?;
     crate::history::capture_clipboard_history_text_at_path(

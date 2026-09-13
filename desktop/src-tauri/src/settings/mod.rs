@@ -24,6 +24,7 @@ pub fn load_app_settings(app: AppHandle) -> Result<AppSettings, String> {
 pub fn save_app_settings(app: AppHandle, settings: AppSettings) -> Result<AppSettings, String> {
     let path = database_path(&app)?;
     let saved = save_app_settings_to_path(&path, settings, now_ms()?)?;
+    crate::relay::capture::refresh(&app);
     crate::tray::refresh_status(&app);
     Ok(saved)
 }

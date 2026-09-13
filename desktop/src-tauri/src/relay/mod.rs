@@ -3,6 +3,7 @@
 pub mod bootstrap;
 pub mod bootstrap_ledger;
 pub mod bootstrap_transport;
+pub mod capture;
 pub mod client;
 pub mod enrollment;
 pub mod enrollment_runtime;

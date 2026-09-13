@@ -22,6 +22,18 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+pub async fn copy_received(app: AppHandle, id: String) -> JoinResult<()> {
+    let current = act(app.clone(), "status".into()).await?;
+    let received = current
+        .received
+        .into_iter()
+        .find(|v| v.id == id)
+        .ok_or("stale")?;
+    let item = crate::clipboard::ClipboardText::parse(received.text).map_err(|_| "clipboard")?;
+    // Remote history copies must not become new LAN or S3 events.
+    crate::clipboard::write_remote_clipboard_text(&app, &item).map_err(|_| "clipboard")
+}
+
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ManualView {
@@ -178,69 +190,119 @@ async fn run(app: &AppHandle, action: &str) -> JoinResult<ManualView> {
             .map_err(|_| "clipboard")?
             .into_item()
             .ok_or("clipboard")?;
-        let time = now()?;
-        let seq = {
-            let _lock = settings::SETTINGS_LOCK.lock().map_err(|_| "storage")?;
-            context.ensure_current(&db)?;
-            LocalIdentityRepository::new(&mut db)
-                .allocate_origin_seq(time)
-                .map_err(|_| "storage")?
-        };
-        let event = objects::seal_event(
-            ObjectHeader {
-                relay_version: 1,
-                kind: "event".into(),
-                space_id: context.scope.space_id.clone(),
-                key_version: context.scope.key_version,
-                device_id: context.scope.device_id.clone(),
-                object_id: uuid::Uuid::new_v4().to_string(),
-                revision: seq,
-                created_at: time,
-                expires_at: time + objects::TTL,
-            },
-            item.as_str(),
-            0,
-            &context.root,
-            &context.identity,
-        )?;
-        let store = GuardedJournal {
-            db: &db,
-            context: &context,
-            policy: &policy,
-        };
-        let network = NativeTransport {
-            client: client(&context)?,
-            prefix: context.scope.config.prefix.clone(),
-        };
-        RelayTransfer {
-            store: &store,
-            transport: &network,
-            space_id: &context.scope.space_id,
-            key_version: context.scope.key_version,
-            device_id: &context.scope.device_id,
-            root: &context.root,
-            identity: &context.identity,
-        }
-        .enqueue(&event, time)?;
+        enqueue_text(&mut db, &context, &policy, item.as_str())?;
         // Local enqueue is a separate command from network work. The UI can show it immediately even offline.
         return view(&db, &context, "queued", &policy);
     }
     if action == "status" {
         return view(&db, &context, "ready", &policy);
     }
+    sync(app, &db, &context, &policy).await
+}
+
+pub(super) fn enqueue_captured(
+    app: &AppHandle,
+    item: &crate::clipboard::ClipboardText,
+    captured: &super::capture::Snapshot,
+) -> JoinResult<()> {
+    let mut db = settings::database(app)?;
+    let (context, policy) = {
+        let _lock = settings::SETTINGS_LOCK.lock().map_err(|_| "storage")?;
+        super::capture::ensure(&db, captured)?;
+        let mut vault = platform_secret_store();
+        let local =
+            ensure_local_device_identity(&mut db, &mut vault, now()?).map_err(|_| "identity")?;
+        let context = transfer_context::restore(&db, &vault, &local)?.ok_or("notJoined")?;
+        let policy = SettingsRepository::new(&db)
+            .load_app_settings()
+            .map_err(|_| "storage")?
+            .unwrap_or_default();
+        if !policy.sync_enabled {
+            return Err("paused");
+        }
+        (context, policy)
+    };
+    enqueue_text(&mut db, &context, &policy, item.as_str())
+}
+
+pub(super) fn enqueue_text(
+    db: &mut Connection,
+    context: &TransferContext,
+    policy: &crate::sync::AppSettings,
+    text: &str,
+) -> JoinResult<()> {
+    if !policy.sync_enabled {
+        return Err("paused");
+    }
+    if text.contains("eggclip-s3://join/") {
+        return Err("clipboard");
+    }
+    let time = now()?;
+    let seq = {
+        let _lock = settings::SETTINGS_LOCK.lock().map_err(|_| "storage")?;
+        context.ensure_current(db)?;
+        ensure_policy(db, policy)?;
+        LocalIdentityRepository::new(db)
+            .allocate_origin_seq(time)
+            .map_err(|_| "storage")?
+    };
+    let event = objects::seal_event(
+        ObjectHeader {
+            relay_version: 1,
+            kind: "event".into(),
+            space_id: context.scope.space_id.clone(),
+            key_version: context.scope.key_version,
+            device_id: context.scope.device_id.clone(),
+            object_id: uuid::Uuid::new_v4().to_string(),
+            revision: seq,
+            created_at: time,
+            expires_at: time + objects::TTL,
+        },
+        text,
+        0,
+        &context.root,
+        &context.identity,
+    )?;
     let store = GuardedJournal {
-        db: &db,
-        context: &context,
-        policy: &policy,
+        db,
+        context,
+        policy,
+    };
+    let network = NativeTransport {
+        client: client(context)?,
+        prefix: context.scope.config.prefix.clone(),
+    };
+    RelayTransfer {
+        store: &store,
+        transport: &network,
+        space_id: &context.scope.space_id,
+        key_version: context.scope.key_version,
+        device_id: &context.scope.device_id,
+        root: &context.root,
+        identity: &context.identity,
+    }
+    .enqueue(&event, time)
+}
+
+async fn sync(
+    app: &AppHandle,
+    db: &Connection,
+    context: &TransferContext,
+    policy: &crate::sync::AppSettings,
+) -> JoinResult<ManualView> {
+    let store = GuardedJournal {
+        db,
+        context,
+        policy,
     };
     let network = GuardedTransport {
         base: NativeTransport {
-            client: client(&context)?,
+            client: client(context)?,
             prefix: context.scope.config.prefix.clone(),
         },
-        db: &db,
-        context: &context,
-        policy: &policy,
+        db,
+        context,
+        policy,
     };
     let transfer = RelayTransfer {
         store: &store,
@@ -269,14 +331,14 @@ async fn run(app: &AppHandle, action: &str) -> JoinResult<ManualView> {
                     context.scope.key_version,
                     peer.device_id
                 );
-                context.ensure_current(&db)?;
+                context.ensure_current(db)?;
                 let list = network
                     .base
                     .client
                     .list_prefix(&prefix, None)
                     .await
                     .map_err(|_| "network")?;
-                context.ensure_current(&db)?;
+                context.ensure_current(db)?;
                 if list.next_token.is_some() {
                     return Err("capacity");
                 }
