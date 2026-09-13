@@ -3,6 +3,14 @@ use serde_json::Value;
 use tauri::{AppHandle, State};
 
 #[tauri::command]
+pub async fn s3_manual_action(
+    app: AppHandle,
+    action: String,
+) -> Result<crate::relay::manual::ManualView, &'static str> {
+    crate::relay::manual::act(app, action).await
+}
+
+#[tauri::command]
 pub fn load_s3_settings(
     app: AppHandle,
 ) -> Result<crate::relay::settings::SettingsView, &'static str> {

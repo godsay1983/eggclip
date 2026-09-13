@@ -1,7 +1,7 @@
 import { S3RelayConfig } from '../../models/S3RelayConfig';
 import { S3Condition, S3Credentials, S3Crypto, S3Error, S3Header, S3Http, S3ListPage,
   S3ListParser, S3Query, S3Response, S3Signer, MAX_S3_BYTES, MAX_S3_KEYS,
-  s3Query, s3Status, s3Target, validateS3Etag, validateS3Token } from './S3Protocol';
+  s3Query, s3Status, s3Target, validateS3Etag, validateS3Token, validateS3Key } from './S3Protocol';
 
 // Store/UI integration belongs to S3-03; no clipboard or database access here.
 export class S3RelayClient {
@@ -54,12 +54,16 @@ export class S3RelayClient {
     return this.request('DELETE', key, '', new Uint8Array(0), { kind: 'none', value: '' });
   }
   async list(token: string | null = null): Promise<S3ListPage> {
+    return this.listPrefix(this.config.prefix,token);
+  }
+  async listPrefix(prefix:string,token:string|null=null):Promise<S3ListPage>{
+    if(prefix!==this.config.prefix){if(!prefix.endsWith('/'))throw new S3Error('invalidInput');validateS3Key(prefix.slice(0,-1),this.config.prefix);}
     const query: S3Query[] = [{ name: 'list-type', value: '2' }, { name: 'max-keys', value: MAX_S3_KEYS.toString() },
-      { name: 'prefix', value: this.config.prefix }];
+      { name: 'prefix', value: prefix }];
     if (token !== null) { validateS3Token(token); query.push({ name: 'continuation-token', value: token }); }
     const response = await this.request('GET', null, s3Query(query), new Uint8Array(0), { kind: 'none', value: '' });
     if (response.status !== 200) throw new S3Error('invalidResponse');
-    try { return this.parser.parse(response.body, this.config.prefix, token); }
+    try { return this.parser.parse(response.body, prefix, token); }
     catch (error) {
       if (error instanceof S3Error) throw error;
       throw new S3Error('invalidResponse');

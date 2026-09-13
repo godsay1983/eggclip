@@ -1,0 +1,17 @@
+{
+  "scope": {
+    "config": {
+      "schemaVersion": 1,
+      "endpoint": "https://s3.example.com",
+      "region": "us-east-1",
+      "bucket": "clip-test",
+      "prefix": "eggclip/",
+      "pathStyle": true
+    },
+    "spaceId": "20000000-0000-4000-8000-000000000001",
+    "keyVersion": 1,
+    "deviceId": "40000000-0000-4000-8000-000000000001",
+    "identity": "5_FioQvsVZr-oZXk3OhLaVaNXSywlj60RsBoXisX8vA"
+  },
+  "namespace": "f80d772f-64c7-8f73-a62a-7ff6458f823c"
+}

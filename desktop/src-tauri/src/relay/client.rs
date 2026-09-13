@@ -244,10 +244,23 @@ impl S3Client {
             .await
     }
     pub async fn list(&self, token: Option<&str>) -> Result<ListPage, RelayError> {
+        self.list_prefix(&self.config.prefix, token).await
+    }
+    pub async fn list_prefix(
+        &self,
+        prefix: &str,
+        token: Option<&str>,
+    ) -> Result<ListPage, RelayError> {
+        if prefix != self.config.prefix {
+            if !prefix.ends_with('/') {
+                return Err(RelayError::InvalidInput);
+            }
+            validate_key(prefix.trim_end_matches('/'), &self.config.prefix)?;
+        }
         let mut pairs = vec![
             ("list-type".into(), "2".into()),
             ("max-keys".into(), MAX_LIST_KEYS.to_string()),
-            ("prefix".into(), self.config.prefix.clone()),
+            ("prefix".into(), prefix.to_string()),
         ];
         if let Some(token) = token {
             validate_token(token)?;
@@ -259,7 +272,7 @@ impl S3Client {
         if response.status != 200 {
             return Err(RelayError::InvalidResponse);
         }
-        parse_list(&response.body, &self.config.prefix, token)
+        parse_list(&response.body, prefix, token)
     }
     pub fn invitation_url(
         &self,

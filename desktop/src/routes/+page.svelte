@@ -1,6 +1,7 @@
 <script lang="ts">
   import RelaySettings from "$lib/components/settings/RelaySettings.svelte";
   import ClipboardCard from "$lib/components/clipboard/ClipboardCard.svelte";
+  import RelayManualCard from "$lib/components/clipboard/RelayManualCard.svelte";
   import AboutPage from "$lib/components/about/AboutPage.svelte";
   import HistoryList from "$lib/components/clipboard/HistoryList.svelte";
   import HmacDiagnosticCard from "$lib/components/devices/HmacDiagnosticCard.svelte";
@@ -189,6 +190,7 @@
       sendLabel={text($effectiveLocale, $settingsSnapshot.settings.syncEnabled ? "clipboard.sendHarmony" : "settings.syncPaused")}
     />
 
+      <RelayManualCard />
       <HistoryList
       history={{
         ...$shellSnapshot.history,

@@ -157,12 +157,12 @@ pub async fn act(
             EnrollmentAction::Confirm if attempt.view.phase == "approve" => {
                 let response = {
                     let _lock = settings::SETTINGS_LOCK.lock().map_err(|_| "storage")?;
-                    let db = settings::database(&app)?;
-                    owner.prepare_delivery(
+                    let mut db = settings::database(&app)?;
+                    owner.prepare_delivery_with_member(
                         attempt.request.as_ref().ok_or("invalid")?,
                         &attempt.binding,
                         settings::read(&db)?.generation,
-                        &db,
+                        &mut db,
                         now,
                     )?
                 };

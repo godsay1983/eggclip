@@ -25,8 +25,13 @@ describe('S3 enrollment UI boundary', () => {
     await store.run('cancel'); expect(get(store).view.code).toBe('');
   });
   it('provides separate bilingual status and error text', () => {
-    for (const key of ['title','waiting','review','receiving','approve','delivered','joined','expired','stale','coordinatorOnly']) {
+    for (const key of ['title','waiting','review','receiving','approve','delivered','joined','expired','stale','coordinatorOnly','capacity']) {
       expect(enrollmentText('zh-CN',key)).not.toBe(enrollmentText('en-US',key));
     }
+  });
+  it('shows member capacity distinctly instead of reporting a network failure',async()=>{
+    const store=createEnrollmentStore(async()=>{throw 'capacity';});
+    await store.run('confirm');expect(get(store).error).toBe('capacity');
+    expect(enrollmentText('zh-CN',get(store).error)).toContain('5 台设备');
   });
 });

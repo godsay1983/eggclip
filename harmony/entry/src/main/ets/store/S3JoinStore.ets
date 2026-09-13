@@ -1,20 +1,24 @@
 import { common } from '@kit.AbilityKit';
 import { LocalIdentityRdbRepository } from '../data/repositories/LocalIdentityRdbRepository';
-import { LocalDeviceIdentityService } from '../services/crypto/LocalDeviceIdentityService';
+import { LocalDeviceIdentityService, LocalDeviceIdentityError } from '../services/crypto/LocalDeviceIdentityService';
 import { ClipboardBridgeService } from '../services/clipboard/ClipboardBridgeService';
 import { S3EnrollmentNativeFactory } from '../services/relay/S3EnrollmentNativeFactory';
 import { S3JoinController, S3JoinSnapshot, emptyS3JoinSnapshot } from '../services/relay/S3JoinController';
 import { JoinError } from '../services/relay/S3BootstrapProtocol';
 import { parseInvitationString } from '../services/relay/S3BootstrapTransport';
+import { settingsChangeStore } from './SettingsChangeStore';
 
 export class S3JoinStore {
   private controller: S3JoinController;
   private clipboard: ClipboardBridgeService = new ClipboardBridgeService();
+  private joinedNotified: boolean = false;
   constructor(context: common.Context) {
     this.controller = new S3JoinController(async (value: string) => {
       parseInvitationString(value, Date.now());
       const result = await new LocalDeviceIdentityService(new LocalIdentityRdbRepository(context)).ensureLocalIdentity(Date.now(), 'v1');
-      if (!result.ok || result.identity === undefined) throw new JoinError('identity');
+      if (!result.ok || result.identity === undefined) {
+        throw new JoinError(result.error === LocalDeviceIdentityError.STORAGE_FAILED ? 'identityRead' : 'identityKey');
+      }
       const local = result.identity;
       return S3EnrollmentNativeFactory.joinForImport(context, value,
         { deviceId: local.deviceId, publicKey: local.identityPublicKey, privateKeyRef: local.identityPrivateKeyRef });
@@ -26,8 +30,16 @@ export class S3JoinStore {
       const result = await this.clipboard.readPlainTextAfterPasteButton();
       if (!result.ok || result.text === undefined) throw new JoinError('invalid');
       return this.controller.run('join', result.text);
-    } catch (_) { const view = emptyS3JoinSnapshot(); view.error = 'invalid'; return view; }
+    } catch (_) { const view = emptyS3JoinSnapshot(); view.error = 'clipboardRead'; return view; }
   }
-  run(action: string): Promise<S3JoinSnapshot> { return this.controller.run(action); }
+  async run(action: string): Promise<S3JoinSnapshot> {
+    const view = await this.controller.run(action);
+    if (view.phase === 'joined' && !this.joinedNotified) {
+      this.joinedNotified = true;
+      settingsChangeStore.publish();
+    }
+    if (action === 'cancel') this.joinedNotified = false;
+    return view;
+  }
   dispose(): void { this.controller.dispose(); }
 }

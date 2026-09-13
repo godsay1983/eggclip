@@ -1,0 +1,63 @@
+import { common } from '@kit.AbilityKit';
+import { ClipboardBridgeService } from '../services/clipboard/ClipboardBridgeService';
+import { S3ManualService, S3ManualView, emptyS3ManualView } from '../services/sync/S3ManualService';
+import { JoinError } from '../services/relay/S3BootstrapProtocol';
+import { settingsChangeStore } from './SettingsChangeStore';
+
+export class S3ManualStore {
+  private service:S3ManualService;private clipboard:ClipboardBridgeService=new ClipboardBridgeService();
+  private busy:boolean=false;private disposed:boolean=false;private view:S3ManualView=emptyS3ManualView();
+  private changed:(view:S3ManualView,busy:boolean)=>void;
+  private active:()=>boolean;
+  private revision:number=0;
+  private refreshPending:boolean=false;
+  private readonly settingsListener=(_revision:number):void=>{this.refresh();};
+  constructor(context:common.Context,active:()=>boolean,changed:(view:S3ManualView,busy:boolean)=>void){
+    this.active=active;
+    this.service=new S3ManualService(context,()=>!this.disposed && active());this.changed=changed;
+    settingsChangeStore.subscribe(this.settingsListener);
+  }
+  private publish():void{if(!this.disposed)this.changed(this.view,this.busy);}
+  refresh():void{
+    if(this.disposed)return;
+    this.revision++;this.refreshPending=true;
+    this.view=emptyS3ManualView('refreshing');this.publish();
+    if(!this.busy && this.active()){this.refreshPending=false;this.run('status');}
+  }
+  async run(action:string):Promise<void>{
+    if(this.busy || this.disposed)return;this.busy=true;this.publish();
+    const revision=this.revision;
+    try{
+      let text='';
+      // This must be the first platform operation after the real PasteButton authorization.
+      if(action==='send'){
+        const read=await this.clipboard.readPlainTextAfterPasteButton();
+        if(!read.ok || read.text===undefined)throw new JoinError('clipboard');text=read.text;
+      }
+      const next=await this.service.run(action,text);
+      if(this.disposed || revision!==this.revision)return;
+      this.view=next;this.publish();
+      if(action==='send' && this.view.status==='queued'){
+        const synced=await this.service.run('sync');
+        if(!this.disposed && revision===this.revision)this.view=synced;
+      }
+    }catch(e){
+      if(this.disposed || revision!==this.revision)return;
+      const status=e instanceof JoinError?e.code:'network';
+      if(status==='stale' || status==='notJoined' || status==='identity')this.view=emptyS3ManualView(status);
+      else this.view={configured:this.view.configured,status,pending:this.view.pending,received:[]};
+    }
+    finally{
+      this.busy=false;this.publish();
+      if(this.refreshPending && !this.disposed && this.active()){this.refreshPending=false;this.run('status');}
+    }
+  }
+  async copy(id:string):Promise<void>{
+    if(this.busy || this.disposed)return;
+    const item=this.view.received.find((v)=>v.id===id);if(item===undefined)return;
+    try{const result=await this.clipboard.writePlainTextByUserAction(item.text);this.view.status=result.ok?'copied':'clipboard';}
+    catch(_){this.view.status='clipboard';}
+    this.publish();
+  }
+  dispose():void{this.disposed=true;this.revision++;this.refreshPending=false;settingsChangeStore.unsubscribe(this.settingsListener);this.view=emptyS3ManualView();}
+}

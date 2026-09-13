@@ -1,0 +1,104 @@
+import { common } from '@kit.AbilityKit';
+import { util } from '@kit.ArkTS';
+import { AppSettings, defaultAppSettings } from '../../models/DomainModels';
+import { SettingsRdbRepository } from '../../data/repositories/RdbRepositories';
+import { LocalIdentityRdbRepository } from '../../data/repositories/LocalIdentityRdbRepository';
+import { LocalDeviceIdentityService } from '../crypto/LocalDeviceIdentityService';
+import { NativeTransfer, S3TransferNativeFactory } from '../relay/S3TransferNativeFactory';
+import { JoinError } from '../relay/S3BootstrapProtocol';
+import { eventText, parseObject } from '../relay/S3ObjectProtocol';
+import { Journal, loadJournal, updateJournal, retainReceived } from './S3Journal';
+import { S3SettingsRdbRepository } from '../../data/repositories/S3SettingsRdbRepository';
+import { decodeRelaySettings } from '../relay/S3SettingsService';
+
+export interface S3ReceivedText { id:string; text:string; createdAt:number; deviceId:string; }
+export interface S3ManualView { configured:boolean; status:string; pending:number; received:S3ReceivedText[]; }
+export function emptyS3ManualView(status:string='ready'):S3ManualView{return {configured:false,status,pending:0,received:[]};}
+
+// A user-requested, bounded pass. It never reads or writes the system clipboard.
+export class S3ManualService {
+  private context:common.Context;private active:()=>boolean;
+  constructor(context:common.Context,active:()=>boolean){this.context=context;this.active=active;}
+  async run(action:string,text:string=''):Promise<S3ManualView>{
+    if(action!=='status' && action!=='send' && action!=='sync')throw new JoinError('invalid');
+    const relay=decodeRelaySettings(await new S3SettingsRdbRepository(this.context).read());
+    if(relay.config===null)return emptyS3ManualView('notJoined');
+    if(!relay.enabled)return emptyS3ManualView('disabled');
+    if(relay.joinedSpace===undefined)return emptyS3ManualView('notJoined');
+    const settings=new SettingsRdbRepository(this.context);
+    const policy=await settings.loadAppSettings() ?? defaultAppSettings();
+    if(action!=='status' && !policy.syncEnabled)throw new JoinError('paused');
+    const captured=JSON.stringify(policy);const deadline=Date.now()+45000;
+    const check=async():Promise<void>=>{
+      if(!this.active())throw new JoinError('stale');
+      if(Date.now()>deadline)throw new JoinError('network');
+      if(JSON.stringify(await settings.loadAppSettings() ?? defaultAppSettings())!==captured)throw new JoinError('stale');
+      if(!this.active())throw new JoinError('stale');
+    };
+    const identityRepo=new LocalIdentityRdbRepository(this.context);
+    const result=await new LocalDeviceIdentityService(identityRepo).ensureLocalIdentity(Date.now(),'v1');
+    if(!result.ok || result.identity===undefined)throw new JoinError('identity');
+    const id=result.identity;
+    const native=await S3TransferNativeFactory.restore(this.context,{deviceId:id.deviceId,publicKey:id.identityPublicKey,identityRef:id.identityPrivateKeyRef},check);
+    if(native===null)return emptyS3ManualView('notJoined');
+    await native.check();
+    await updateJournal(native.store,async(s:Journal)=>retainReceived(s,policy.historyEnabled?policy.historyLimit:0,
+      policy.retentionDays>0?Date.now()-policy.retentionDays*86400000:0));
+    if(action==='send'){
+      if(text.includes('eggclip-s3://join/'))throw new JoinError('clipboard');
+      const now=Date.now(),seq=await identityRepo.allocateOriginSeq(now),scope=native.context.scope;
+      const event=await native.protocol.sealEvent({relayVersion:1,kind:'event',spaceId:scope.spaceId,keyVersion:scope.keyVersion,
+        deviceId:scope.deviceId,objectId:util.generateRandomUUID(false),revision:seq,createdAt:now,expiresAt:now+86400000},
+        text,0,native.context.rootRef,native.context.identityRef);
+      await native.service.enqueue(event,now);
+      return this.view(native,'queued',policy);
+    }
+    let status='ready';
+    if(action==='sync'){
+      try{await this.sync(native,policy);status='synced';}
+      catch(e){if(e instanceof JoinError && e.code==='stale')throw e;status=e instanceof JoinError?e.code:'network';}
+    }
+    return this.view(native,status,policy);
+  }
+  private async sync(n:NativeTransfer,policy:AppSettings):Promise<void>{
+    for(let i=0;i<8;i++){if(!await n.service.uploadOne(Date.now()))break;}
+    if(!policy.autoReceiveEnabled)return;
+    for(const peer of n.context.peers){
+      const scope=n.context.scope;
+      const prefix=`${scope.config.prefix}spaces/${scope.spaceId}/v${scope.keyVersion}/devices/${peer.deviceId}/indexes/`;
+      await n.check();const list=await n.client.listPrefix(prefix);await n.check();
+      if(list.nextToken!==null)throw new JoinError('capacity');
+      const pages:number[]=[];
+      for(const key of list.keys){
+        const leaf=key.slice(prefix.length);
+        if(!key.startsWith(prefix) || !/^(0|[1-9][0-9]*)\.json$/.test(leaf))throw new JoinError('invalid');
+        const page=Number(leaf.slice(0,-5));if(!Number.isSafeInteger(page))throw new JoinError('invalid');pages.push(page);
+      }
+      pages.sort((a:number,b:number)=>b-a);
+      for(const page of pages){
+        try{await n.service.receivePage(peer.deviceId,peer.identity,page,Date.now(),policy.historyEnabled?policy.historyLimit:0);}
+        catch(e){if(e instanceof JoinError){if(e.code!=='expired')throw e;}else throw new JoinError('network');}
+      }
+      await n.service.flushAck(Date.now());
+      try{await n.service.receiveAck(peer.deviceId,peer.identity,Date.now());}
+      catch(e){if(e instanceof JoinError){if(e.code!=='expired')throw e;}else throw new JoinError('network');}
+    }
+  }
+  private async view(n:NativeTransfer,status:string,policy:AppSettings):Promise<S3ManualView>{
+    const state=(await loadJournal(n.store)).state;
+    const wires=policy.historyEnabled?state.history.slice():[];
+    if(state.latest!==null && !wires.includes(state.latest))wires.push(state.latest);
+    const received:S3ReceivedText[]=[];
+    for(const wire of wires){
+      const h=parseObject(wire).header;
+      if(policy.retentionDays>0 && h.createdAt+policy.retentionDays*86400000<=Date.now())continue;
+      const peer=n.context.peers.find((p)=>p.deviceId===h.deviceId);if(peer===undefined)continue;
+      const opened=await n.protocol.openEvent(wire,{kind:'event',spaceId:n.context.scope.spaceId,keyVersion:n.context.scope.keyVersion,
+        deviceId:peer.deviceId,objectId:h.objectId,identity:peer.identity},n.context.rootRef,Math.min(Date.now(),h.expiresAt-1));
+      received.push({id:h.objectId,text:eventText(opened.data),createdAt:h.createdAt,deviceId:h.deviceId});
+    }
+    received.sort((a:S3ReceivedText,b:S3ReceivedText)=>b.createdAt-a.createdAt || b.deviceId.localeCompare(a.deviceId) || b.id.localeCompare(a.id));
+    await n.check();
+    return {configured:true,status,pending:state.outbox.length,received:received.slice(0,policy.historyEnabled?Math.max(1,policy.historyLimit):1)};
+  }
+}

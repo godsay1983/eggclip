@@ -4,6 +4,46 @@ use serde::{Deserialize, Serialize};
 pub type Result<T> = std::result::Result<T, &'static str>;
 pub const MAX_JOURNAL_BYTES: usize = 16 * 1024 * 1024;
 
+fn event_order(wire: &str) -> Result<(u64, String, u64, String)> {
+    let h = objects::parse_object(wire)?.header;
+    Ok((h.created_at, h.device_id, h.revision, h.object_id))
+}
+pub fn retain_received(s: &mut Journal, limit: usize, cutoff: u64) -> Result<()> {
+    let mut entries = vec![];
+    for wire in &s.history {
+        let order = event_order(wire)?;
+        if order.0 >= cutoff {
+            entries.push((order, wire.clone()));
+        }
+    }
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    let skip = entries.len().saturating_sub(limit);
+    s.history = entries
+        .into_iter()
+        .skip(skip)
+        .map(|(_, wire)| wire)
+        .collect();
+    if let Some(latest) = &s.latest {
+        if event_order(latest)?.0 < cutoff {
+            s.latest = None;
+        }
+    }
+    Ok(())
+}
+pub fn record_received(s: &mut Journal, wire: &str, limit: usize) -> Result<()> {
+    let newer = match &s.latest {
+        None => true,
+        Some(old) => event_order(old)? < event_order(wire)?,
+    };
+    if newer {
+        s.latest = Some(wire.to_owned());
+    }
+    if limit > 0 {
+        s.history.push(wire.to_owned());
+    }
+    retain_received(s, limit, 0)
+}
+
 pub trait JournalStore {
     fn read(&self) -> Result<Option<String>>;
     fn compare_and_set(&self, old: Option<&str>, next: &str) -> Result<()>;

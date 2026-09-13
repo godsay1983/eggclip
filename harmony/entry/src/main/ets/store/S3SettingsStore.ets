@@ -6,6 +6,7 @@ import { S3NativeSettingsProbe } from '../services/relay/S3SettingsProbe';
 import { S3SettingsService, S3SettingsView, S3SettingsError } from '../services/relay/S3SettingsService';
 import { S3RelayConfig } from '../models/S3RelayConfig';
 import { S3Credentials, S3Error } from '../services/relay/S3Protocol';
+import { settingsChangeStore } from './SettingsChangeStore';
 
 export interface S3SettingsSnapshot { view: S3SettingsView | null; status: string; }
 export class S3SettingsStore {
@@ -22,6 +23,7 @@ export class S3SettingsStore {
     try {
       const view = await action();
       if (view !== null) this.current = view;
+      if (success === 'saved' || success === 'disabled') settingsChangeStore.publish();
       return { view: this.current, status: success };
     } catch (error) {
       const code = error instanceof S3SettingsError || error instanceof S3Error ? error.code : 'storage';

@@ -179,6 +179,37 @@ impl OwnerEnrollment {
             },
         )
     }
+    /// App path: approval consumption and locally trusted identity become durable together, before upload.
+    pub(super) fn prepare_delivery_with_member(
+        &self,
+        request: &JoinRequest,
+        confirmed_binding: &str,
+        current_generation: u32,
+        db: &mut rusqlite::Connection,
+        clock: impl Fn() -> u64,
+    ) -> JoinResult<JoinResponse> {
+        let tx = db.transaction().map_err(|_| "storage")?;
+        let response =
+            self.prepare_delivery(request, confirmed_binding, current_generation, &*tx, &clock)?;
+        let scope = super::transfer_context::TransferScope {
+            config: self.grant.config.clone(),
+            space_id: self.invitation.space_id.clone(),
+            key_version: self.grant.key_version,
+            device_id: self.invitation.owner_id.clone(),
+            identity: self.invitation.owner_identity.clone(),
+        };
+        super::transfer_context::remember_approved(
+            &tx,
+            &scope,
+            super::transfer_context::TrustedPeer {
+                device_id: request.client_id.clone(),
+                identity: request.client_identity.clone(),
+            },
+        )?;
+        self.invitation.validate(clock())?;
+        tx.commit().map_err(|_| "storage")?;
+        Ok(response)
+    }
     pub async fn deliver(
         &self,
         response: &JoinResponse,

@@ -1,8 +1,8 @@
 import type { SupportedLocale } from "$lib/i18n/types";
 
 export const zhCNText = {
-  "relay.title": "S3 中转（预配置）",
-  "relay.notice": "此面板需手动保存。本阶段只测试存储权限，尚不上传剪贴板；局域网同步保持不变。测试会读写并删除随机测试对象，可能产生请求费用。",
+  "relay.title": "S3 中转",
+  "relay.notice": "此面板需手动保存。加入空间后在首页手动收发，不自动轮询；局域网同步保持不变。测试会读写并删除随机测试对象，可能产生请求费用。",
   "relay.endpoint": "服务地址（HTTPS）",
   "relay.region": "区域",
   "relay.bucket": "存储桶",
@@ -10,10 +10,10 @@ export const zhCNText = {
   "relay.pathStyle": "路径式寻址",
   "relay.credentialsSaved": "凭据已安全保存；留空可保留。更换目标须重新填写 AK/SK。",
   "relay.credentialsNeeded": "请填写该专用前缀的受限 Access Key 和 Secret Key。",
-  "relay.enabled": "保存启用意向（云收发尚未接入）",
+  "relay.enabled": "启用 S3 手动收发",
   "relay.test": "测试已保存配置",
   "relay.disable": "关闭 S3",
-  "relay.saved": "配置已安全保存，云收发尚未接入。",
+  "relay.saved": "配置已安全保存；请到首页刷新 S3 配置并手动收发。",
   "relay.tested": "存储读写和清理测试通过，不代表对端已接收。",
   "relay.disabled": "S3 已关闭；保留配置和凭据，不删除云对象。",
   "relay.storage": "无法读取或保存配置，请刷新重试；原配置未被默认值覆盖。",
@@ -315,8 +315,8 @@ export type UiTextKey = keyof typeof zhCNText;
 export type UiTextParameters = Readonly<Record<string, string | number>>;
 
 export const enUSText: Record<UiTextKey, string> = {
-  "relay.title": "S3 relay (setup)",
-  "relay.notice": "Save this panel manually. This stage tests storage access only; clipboard upload is not active. LAN sync is unchanged. Tests create, read and delete a random probe object and may incur request charges.",
+  "relay.title": "S3 relay",
+  "relay.notice": "Save this panel manually. After joining, use the manual homepage controls; there is no polling. LAN sync is unchanged. Tests create, read and delete a random probe object and may incur request charges.",
   "relay.endpoint": "Endpoint (HTTPS)",
   "relay.region": "Region",
   "relay.bucket": "Bucket",
@@ -324,10 +324,10 @@ export const enUSText: Record<UiTextKey, string> = {
   "relay.pathStyle": "Path-style addressing",
   "relay.credentialsSaved": "Credentials are securely stored. Leave blank to keep them; enter both keys again when changing the target.",
   "relay.credentialsNeeded": "Enter an Access Key and Secret Key restricted to this dedicated prefix.",
-  "relay.enabled": "Enable when cloud transfers become available",
+  "relay.enabled": "Enable manual S3 transfer",
   "relay.test": "Test saved settings",
   "relay.disable": "Disable S3",
-  "relay.saved": "Settings saved securely. Cloud transfers are not active yet.",
+  "relay.saved": "Settings saved securely. Refresh S3 settings on the homepage to transfer manually.",
   "relay.tested": "Storage read/write and cleanup passed. This is not a delivery receipt.",
   "relay.disabled": "S3 disabled. Settings and credentials are retained; cloud objects are not deleted.",
   "relay.storage": "Settings could not be read or saved. Refresh and retry; defaults have not replaced saved settings.",

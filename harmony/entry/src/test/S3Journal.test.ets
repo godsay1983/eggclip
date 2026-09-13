@@ -4,6 +4,7 @@ import { S3JournalRdbRepository } from '../main/ets/data/repositories/S3JournalR
 import { S3TransferService } from '../main/ets/services/sync/S3TransferService';
 import { S3ObjectTransport } from '../main/ets/services/relay/S3ObjectTransport';
 import { JoinError } from '../main/ets/services/relay/S3BootstrapProtocol';
+import { S3TransferNativeFactory } from '../main/ets/services/relay/S3TransferNativeFactory';
 class MemoryJournal implements JournalStore {
   value:string|null=null;
   async read():Promise<string|null>{return this.value;}
@@ -22,6 +23,7 @@ export default function s3JournalTest(){
       expect(typeof S3JournalRdbRepository).assertEqual('function');
       expect(typeof S3TransferService).assertEqual('function');
       expect(typeof S3ObjectTransport).assertEqual('function');
+      expect(typeof S3TransferNativeFactory).assertEqual('function');
     });
   });
 }

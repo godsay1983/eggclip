@@ -1,10 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { createHmac, createPrivateKey, createPublicKey, sign, verify, createCipheriv, createDecipheriv } from 'node:crypto';
+import { createHash, createHmac, createPrivateKey, createPublicKey, sign, verify, createCipheriv, createDecipheriv } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import ts from 'typescript';
 import vector from '../../../protocol/test-vectors/s3/objects.json';
 import schema from '../../../protocol/s3/objects.schema.json';
+import scopeVector from '../../../protocol/test-vectors/s3/transfer-scope.json';
 type Header = typeof vector.event.header;
 type Sealed = typeof vector.event;
 type Event = typeof vector.eventData;
@@ -14,6 +15,7 @@ type Context = Pick<Header,'kind'|'spaceId'|'keyVersion'|'deviceId'|'objectId'> 
 type Checkpoint = {path:string;revision:number;signature:string};
 type JournalState = {outbox:{event:string;index:{wire:string;etag:string|null}|null}[];seen:unknown[];latest:string|null;history:string[];acknowledgements:unknown[];receipts:string[];checkpoints:unknown[];publishedSeq:number};
 const cache = new Map<string, unknown>();
+// Module loader is shared by wire, context and native-storage contract tests.
 function load<T>(file:string):T {
   const path=resolve(file); if(cache.has(path)) return cache.get(path) as T;
   const exports:Record<string,unknown>={}; cache.set(path,exports);
@@ -180,6 +182,59 @@ function transfer(store:JournalMemory,network:ObjectMemory,other=false){return n
   spaceId:vector.event.header.spaceId,keyVersion:1,deviceId:other?otherId:vector.event.header.deviceId,
   publicKey:other?otherPublic:vector.identity,identityRef:other?otherSeed:id,rootRef:root
 });}
+type RelayScope=typeof scopeVector.scope;
+type SettingsMemory={value:string|null;read():Promise<string|null>;compareAndSet(old:string|null,next:string):Promise<void>};
+type LocalTransferIdentity={deviceId:string;publicKey:string;identityRef:string};
+type RestoredContext={namespace:string;scope:RelayScope;peers:{deviceId:string;identity:string}[];ensureCurrent(m:SettingsMemory):Promise<void>};
+type ScopeHash={sha256(bytes:Uint8Array):Promise<Uint8Array>};
+type ContextKeys={verify(ref:string,expected:Uint8Array|null):Promise<void>;write(ref:string,bytes:Uint8Array):Promise<void>;remove(ref:string):Promise<void>};
+type ContextVault={read(ref:string):Promise<{accessKey:string;secretKey:string}|null>;write(ref:string,pair:{accessKey:string;secretKey:string}):Promise<void>;remove(ref:string):Promise<void>};
+const contextCore=load<{
+  transferNamespace(s:RelayScope,h:ScopeHash):Promise<string>;
+  S3TransferContextService:new(m:SettingsMemory,v:ContextVault,k:ContextKeys,h:ScopeHash)=>{restore(local:LocalTransferIdentity):Promise<RestoredContext|null>};
+}>('../harmony/entry/src/main/ets/services/relay/S3TransferContext.ets');
+const scopeHash:ScopeHash={async sha256(bytes){return new Uint8Array(createHash('sha256').update(bytes).digest());}};
+function recoveryFixture(){
+  const scope=scopeVector.scope;
+  const record={generation:1,enabled:true,config:scope.config,credentialRef:'eggclip.s3.11111111-1111-4111-8111-111111111111',joinedSpace:{version:1,
+    spaceId:scope.spaceId,ownerId:vector.event.header.deviceId,ownerIdentity:vector.identity,deviceId:scope.deviceId,deviceIdentity:scope.identity,
+    keyVersion:1,keyRef:'huks://eggclip/space-key/11111111-1111-4111-8111-111111111111/v1',invitationId:'22222222-2222-4222-8222-222222222222',requestBinding:vector.identity,importGeneration:1}};
+  const m=new JournalMemory();m.value=JSON.stringify(record);
+  const vault:ContextVault={async read(){return {accessKey:'syntheticAK',secretKey:'syntheticSK'};},async write(){throw new Error('must not write');},async remove(){throw new Error('must not remove');}};
+  const keys:ContextKeys={async verify(){},async write(){throw new Error('must not write');},async remove(){throw new Error('must not remove');}};
+  const local={deviceId:scope.deviceId,publicKey:scope.identity,identityRef:'synthetic-local-alias'};
+  const service=new contextCore.S3TransferContextService(m,vault,keys,scopeHash);
+  return {m,record,vault,keys,local,service};
+}
+describe('actual ArkTS bound transfer recovery',()=>{
+  it('matches the Rust namespace vector and isolates public target and identity',async()=>{
+    expect(await contextCore.transferNamespace(scopeVector.scope,scopeHash)).toBe(scopeVector.namespace);
+    for(const changed of [{...scopeVector.scope,keyVersion:2},{...scopeVector.scope,deviceId:vector.event.header.deviceId},
+      {...scopeVector.scope,identity:vector.identity},{...scopeVector.scope,config:{...scopeVector.scope.config,prefix:'eggclip/other/'}}]) {
+      expect(await contextCore.transferNamespace(changed,scopeHash)).not.toBe(scopeVector.namespace);
+    }
+  });
+  it('restores pinned owner and stable namespace without writing or creating identities',async()=>{
+    const f=recoveryFixture();const original=f.m.value;
+    const result=(await f.service.restore(f.local))!;expect(f.m.value).toBe(original);
+    expect(result.namespace).toBe(scopeVector.namespace);expect(result.peers[0].identity).toBe(vector.identity);
+    f.record.generation=2;f.m.value=JSON.stringify(f.record);
+    await expect(result.ensureCurrent(f.m)).rejects.toThrow('stale');
+    expect((await f.service.restore(f.local))?.namespace).toBe(result.namespace);
+    f.record.enabled=false;f.m.value=JSON.stringify(f.record);
+    expect(await f.service.restore(f.local)).toBeNull();
+  });
+  it('fails closed on identity/key/credential errors and an in-flight settings change',async()=>{
+    const f=recoveryFixture(),raw=f.m.value;
+    await expect(f.service.restore({...f.local,publicKey:vector.identity})).rejects.toThrow('identity');
+    f.vault.read=async()=>null;await expect(f.service.restore(f.local)).rejects.toThrow('credentials');expect(f.m.value).toBe(raw);
+    f.vault.read=async()=>({accessKey:'syntheticAK',secretKey:'syntheticSK'});
+    f.keys.verify=async()=>{throw new errors.JoinError('spaceKey');};await expect(f.service.restore(f.local)).rejects.toThrow('spaceKey');expect(f.m.value).toBe(raw);
+    f.keys.verify=async()=>{f.record.generation++;f.m.value=JSON.stringify(f.record);};
+    await expect(f.service.restore(f.local)).rejects.toThrow('stale');
+  });
+});
+
 describe('actual ArkTS durable transfer closure',()=>{
   it('captures immutable input before asynchronous crypto and storage',async()=>{
     const s=new JournalMemory(),net=new ObjectMemory(),a=transfer(s,net);
@@ -245,5 +300,79 @@ describe('actual ArkTS durable transfer closure',()=>{
     const published=[...net.values.values()].map(v=>core.parseObject(v.wire)).find(v=>v.header.kind==='index')!;
     expect(published.header.revision).toBe(4);
     expect((await p.openIndex(wire(published),context(published),root,now)).data.entries[0].seq).toBe(2);
+  });
+});
+
+type Rows = {read(k:string):Promise<string|null>;compareAndSet(k:string,old:string|null,next:string):Promise<void>;remove(k:string):Promise<void>};
+type ChunkJournal = {read():Promise<string|null>;compareAndSet(old:string|null,next:string):Promise<void>};
+const chunked=load<{S3ChunkedJournal:new(rows:Rows,key:string,random:()=>string)=>ChunkJournal}>('../harmony/entry/src/main/ets/services/sync/S3ChunkedJournal.ets');
+function rowFixture(){
+  const values=new Map<string,string>();let serial=0;let writes=0;let failAt=0;
+  const rows:Rows={
+    async read(k){return values.get(k)??null;},
+    async compareAndSet(k,old,next){writes++;if(writes===failAt)throw new Error('synthetic storage failure');if((values.get(k)??null)!==old)throw new Error('stale');values.set(k,next);},
+    async remove(k){values.delete(k);}
+  };
+  return {values,rows,journal:()=>new chunked.S3ChunkedJournal(rows,'synthetic-journal',()=>`00000000-0000-4000-8000-${(++serial).toString().padStart(12,'0')}`),
+    failNext:(offset:number)=>{failAt=writes+offset;}};
+}
+
+describe('actual ArkTS manual receive and generation guards',()=>{
+  it('keeps newest local received text when pages arrive out of order and clears only history',async()=>{
+    const journal=load<{recordReceived(s:JournalState,w:string,n:number):void;retainReceived(s:JournalState,n:number,cutoff:number):void}>('../harmony/entry/src/main/ets/services/sync/S3Journal.ets');
+    const newer=JSON.parse(wire(vector.event)) as Sealed;newer.header.createdAt++;newer.header.expiresAt++;newer.header.revision++;
+    const state:JournalState={outbox:[],seen:[],latest:null,history:[],acknowledgements:[],receipts:[],checkpoints:[],publishedSeq:0};
+    journal.recordReceived(state,wire(newer),1);journal.recordReceived(state,wire(vector.event),1);
+    expect(state.latest).toBe(wire(newer));expect(state.history).toEqual([wire(newer)]);
+    journal.retainReceived(state,0,0);expect(state.history).toEqual([]);expect(state.latest).toBe(wire(newer));
+    journal.retainReceived(state,0,newer.header.createdAt+1);expect(state.latest).toBeNull();
+  });
+  it('rejects stale network responses and prevents stopped journal commits',async()=>{
+    type Download={wire:string;etag:string};
+    type Network={get(p:string):Promise<Download|null>;put(p:string,w:string,e:string|null):Promise<void>};
+    const guard=load<{GuardedS3Journal:new(s:ChunkJournal,c:()=>Promise<void>)=>ChunkJournal;GuardedS3Transport:new(n:Network,c:()=>Promise<void>)=>Network}>('../harmony/entry/src/main/ets/services/sync/S3TransferGuard.ets');
+    let active=true;const check=async()=>{if(!active)throw new Error('stale');};
+    const net=new guard.GuardedS3Transport({async get(){active=false;return {wire:'synthetic',etag:'e'};},async put(){}},check);
+    await expect(net.get('synthetic')).rejects.toThrow('stale');
+    let writes=0;const j=new guard.GuardedS3Journal({async read(){return null;},async compareAndSet(){writes++;}},check);
+    await expect(j.compareAndSet(null,'{}')).rejects.toThrow('stale');expect(writes).toBe(0);
+  });
+});
+
+describe('actual ArkTS chunked native journal contract',()=>{
+  it('keeps published chunks when a successful head write loses its response',async()=>{
+    const f=rowFixture();const base=f.rows.compareAndSet;
+    f.rows.compareAndSet=async(k,old,next)=>{await base(k,old,next);if(k==='synthetic-journal')throw new Error('lost commit response');};
+    await f.journal().compareAndSet(null,'a'.repeat(150000));
+    expect(await f.journal().read()).toBe('a'.repeat(150000));expect(f.values.size).toBe(4);
+  });
+  it('roundtrips the full 16 MiB cap through bounded cursor rows and reopens',async()=>{
+    const f=rowFixture(),j=f.journal(),value='a'.repeat(16777216);
+    await j.compareAndSet(null,value);expect(await f.journal().read()).toBe(value);
+    expect([...f.values.values()].every(v=>v.length<=65536)).toBe(true);
+    await j.compareAndSet(value,'{}');expect(await f.journal().read()).toBe('{}');expect(f.values.size).toBe(2);
+    await expect(j.compareAndSet('{}',value+'a')).rejects.toBeDefined();
+  });
+  it('rolls back staged chunks when a write or head commit fails',async()=>{
+    for(const offset of [2,4]){
+      const f=rowFixture(),j=f.journal();await j.compareAndSet(null,'{}');f.failNext(offset);
+      await expect(j.compareAndSet('{}','b'.repeat(150000))).rejects.toBeDefined();
+      expect(await f.journal().read()).toBe('{}');expect(f.values.size).toBe(2);
+    }
+  });
+  it('preserves one CAS winner and never deletes its blocks',async()=>{
+    const f=rowFixture(),a=f.journal(),b=f.journal();
+    const result=await Promise.allSettled([a.compareAndSet(null,'a'.repeat(140000)),b.compareAndSet(null,'b'.repeat(140000))]);
+    expect(result.filter(v=>v.status==='fulfilled')).toHaveLength(1);
+    const value=await f.journal().read();expect([140000]).toContain(value?.length);
+    expect(f.values.size).toBe(4);await expect(a.compareAndSet(null,'{}')).rejects.toBeDefined();
+  });
+  it('migrates legacy journals without resetting them and fails closed on malformed heads',async()=>{
+    const f=rowFixture(),j=f.journal();f.values.set('synthetic-journal','{"version":1}');
+    expect(await j.read()).toBe('{"version":1}');await j.compareAndSet('{"version":1}','{"version":2}');
+    expect(await f.journal().read()).toBe('{"version":2}');
+    for(const bad of ['null','[]','{"journalChunks":1,"token":"../bad","count":1,"length":1}']){
+      f.values.set('synthetic-journal',bad);await expect(j.read()).rejects.toBeDefined();
+    }
   });
 });

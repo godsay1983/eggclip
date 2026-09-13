@@ -4,6 +4,8 @@ EggClip 桌面端是基于 Tauri 2、Svelte 5 和 Rust 的 Windows 托盘应用�
 
 ## 开发
 
+S3 开发版手动收发：在“设置 → S3 中转”配置/邀请加入后，展开首页“S3 文本收发 · 手动”，刷新配置，再点击“发送本机剪贴板到 S3”或“同步 / 重试”。接收文本在本面板显示，点击复制后才写入剪贴板；不是自动云同步，不影响原 LAN 路径。真实跨网验收步骤见 [手动回归](../docs/MANUAL_REGRESSION.md)。
+
 ```powershell
 pnpm install
 pnpm tauri dev

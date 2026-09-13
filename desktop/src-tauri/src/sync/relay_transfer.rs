@@ -331,13 +331,7 @@ impl<S: JournalStore, T: ObjectTransport> RelayTransfer<'_, S, T> {
             }
             journal::update(self.store, |s| {
                 if journal::remember(s, &event)? {
-                    s.latest = Some(content.wire.clone());
-                    if history_limit > 0 {
-                        s.history.push(content.wire.clone());
-                    }
-                    if s.history.len() > history_limit {
-                        s.history.drain(..s.history.len() - history_limit);
-                    }
+                    journal::record_received(s, &content.wire, history_limit)?;
                 }
                 Ok(())
             })?;

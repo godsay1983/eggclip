@@ -19,6 +19,7 @@ type Client = {
   get(key: string, condition?: Condition): Promise<Response>; head(key: string): Promise<Response>;
   put(key: string, body: Uint8Array, condition: Condition): Promise<Response>; delete(key: string): Promise<Response>;
   list(token?: string | null): Promise<Page>; invitationUrl(key: string, method: string, expires: number): Promise<string>;
+  listPrefix(prefix:string,token?:string|null):Promise<Page>;
 };
 type Signer = {
   sign(date: string, method: string, target: { host: string; path: string }, query: string, body: Uint8Array, extra: Header[]): Promise<Request>;
@@ -281,6 +282,13 @@ beforeAll(async () => {
 afterAll(async () => { server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); });
 
 describe('S3 dual-language fixtures', () => {
+  it('rejects manual index scans outside the configured prefix before network access',async()=>{
+    const before=optionsSeen.length;
+    for(const prefix of ['other/','eggclip/../other/','eggclip/events']){
+      await expect(client.listPrefix(prefix)).rejects.toMatchObject({code:'invalidInput'});
+    }
+    expect(optionsSeen.length).toBe(before);
+  });
   const v = JSON.parse(readFileSync('../protocol/test-vectors/s3/signing.json', 'utf8')) as {
     accessKey: string; secretKey: string; region: string; date: string; host: string;
     cases: Array<{ method: string; path: string; query: string; body: string; headers: Record<string, string>; signature: string }>;

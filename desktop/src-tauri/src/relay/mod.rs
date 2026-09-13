@@ -7,10 +7,12 @@ pub mod client;
 pub mod enrollment;
 pub mod enrollment_runtime;
 pub mod joined;
+pub mod manual;
 pub mod objects;
 mod owner_space;
 pub mod settings;
 pub mod signing;
+pub mod transfer_context;
 
 use serde::{Deserialize, Serialize};
 

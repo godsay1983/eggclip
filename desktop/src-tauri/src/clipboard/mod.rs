@@ -187,6 +187,9 @@ pub struct ClipboardReadResult {
 }
 
 impl ClipboardReadResult {
+    pub(crate) fn into_item(self) -> Option<ClipboardText> {
+        self.item
+    }
     fn from_parse_result(result: Result<ClipboardText, ClipboardTextError>) -> Self {
         match result {
             Ok(item) => Self {

@@ -9,7 +9,7 @@ export function createEnrollmentStore(api = enrollmentApi) {
     busy = true; state.set({ view, busy, error: '' });
     try { view = await api(action, input); state.set({ view, busy: false, error: '' }); }
     catch (error) {
-      const known = ['expired', 'stale', 'credentials', 'spaceKey', 'identity', 'invalid', 'invalidInput', 'coordinatorOnly', 'storage', 'busy'];
+      const known = ['expired', 'stale', 'credentials', 'spaceKey', 'identity', 'invalid', 'invalidInput', 'coordinatorOnly', 'capacity', 'storage', 'busy'];
       state.set({ view, busy: false, error: typeof error === 'string' && known.includes(error) ? error : 'network' });
     } finally { busy = false; }
   } };

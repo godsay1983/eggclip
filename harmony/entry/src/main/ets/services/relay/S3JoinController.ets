@@ -23,11 +23,13 @@ export class S3JoinController {
     if (this.busy) return this.snapshot('busy');
     const revision = this.revision;
     this.busy = true;
+    let failureStage = action === 'join' ? 'initialization' : 'network';
     try {
       if (action === 'cancel') { this.dispose(); return this.snapshot(); }
       if (action === 'join') {
         if (this.session !== null) return this.snapshot('busy');
         const session = await this.factory(input.trim());
+        failureStage = 'confirmation';
         const code = await session.confirmationCode();
         if (revision !== this.revision) return this.snapshot();
         this.session = session;
@@ -49,8 +51,13 @@ export class S3JoinController {
       if (message === 'conflict' && action === 'confirm' && this.view.phase === 'review') {
         this.view.phase = 'receiving'; return this.snapshot();
       }
-      const known = ['expired', 'stale', 'identity', 'spaceKey', 'credentials', 'storage', 'invalid', 'busy'];
-      return this.snapshot(known.includes(message) ? message : 'network');
+      const known = ['expired', 'stale', 'identity', 'spaceKey', 'credentials', 'storage', 'invalid', 'busy',
+        'settingsRead', 'identityRead', 'identityKey', 'random', 'keyAgreement', 'signing', 'requestProof', 'confirmation', 'initialization',
+        'spaceKeyImport', 'spaceKeyImportAes', 'spaceKeyImportHmac', 'spaceKeyRandom', 'spaceKeyEncrypt', 'spaceKeyDecrypt',
+        'spaceKeyMac', 'spaceKeyReadback', 'spaceKeyMacMatch'];
+      // Before submit there is no network I/O. Never label local crypto/SDK failures as network faults.
+      if (message === 'crypto') return this.snapshot(action === 'join' ? failureStage : 'crypto');
+      return this.snapshot(known.includes(message) ? message : failureStage);
     } finally { this.busy = false; }
   }
 }

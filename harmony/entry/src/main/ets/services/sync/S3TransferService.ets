@@ -1,6 +1,6 @@
 import { S3ObjectProtocol, ObjectHeader, ObjectContext, ObjectCheckpoint, SealedObject, IndexData, IndexEntry, AckData, parseObject, objectPath, nextCheckpoint } from '../relay/S3ObjectProtocol';
 import { JoinError } from '../relay/S3BootstrapProtocol';
-import { JournalStore, Journal, Publication, Outgoing, Seen, loadJournal, updateJournal, rememberEvent, recordCheckpoint, reserveRevision, acknowledgedRange } from './S3Journal';
+import { JournalStore, Journal, Publication, Outgoing, Seen, loadJournal, updateJournal, rememberEvent, recordCheckpoint, reserveRevision, acknowledgedRange, recordReceived } from './S3Journal';
 export interface ObjectDownload { wire:string;etag:string; }
 export interface ObjectTransport { get(path:string):Promise<ObjectDownload|null>; put(path:string,wire:string,etag:string|null):Promise<void>; }
 export interface TransferIdentity { spaceId:string;keyVersion:number;deviceId:string;publicKey:string;identityRef:string;rootRef:string; }
@@ -93,9 +93,7 @@ export class S3TransferService {
       if (JSON.stringify(event.header)!==JSON.stringify(h)) throw new JoinError('target');
       await updateJournal(this.store,async(s:Journal)=>{
         if (rememberEvent(s,event)) {
-          s.latest=content.wire;
-          if (historyLimit>0) s.history.push(content.wire);
-          s.history=s.history.slice(Math.max(0,s.history.length-historyLimit));
+          recordReceived(s,content.wire,historyLimit);
         }
       });received++;
     }

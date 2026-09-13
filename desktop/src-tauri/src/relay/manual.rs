@@ -1,0 +1,471 @@
+//! Explicit native S3 operations. No polling, system clipboard overwrite, or LAN broadcast.
+use super::{
+    bootstrap::{fixed, JoinResult},
+    client::S3Client,
+    objects::{self, ObjectContext, ObjectHeader},
+    settings,
+    signing::Credentials,
+    transfer_context::{self, TransferContext},
+};
+use crate::{
+    identity::ensure_local_device_identity,
+    secret_store::platform_secret_store,
+    storage::{
+        relay_journal::SqliteJournal,
+        repositories::{LocalIdentityRepository, SettingsRepository},
+    },
+    sync::relay_journal::{self, JournalStore},
+    sync::relay_transfer::{Download, NativeTransport, ObjectTransport, RelayTransfer},
+};
+use rusqlite::Connection;
+use serde::Serialize;
+use tauri::AppHandle;
+static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ManualView {
+    pub configured: bool,
+    pub status: String,
+    pub pending: usize,
+    pub received: Vec<ReceivedText>,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReceivedText {
+    pub id: String,
+    pub text: String,
+    pub created_at: u64,
+    pub device_id: String,
+}
+fn now() -> JoinResult<u64> {
+    crate::settings::now_ms().map_err(|_| "clock")
+}
+struct GuardedJournal<'a> {
+    db: &'a Connection,
+    context: &'a TransferContext,
+    policy: &'a crate::sync::AppSettings,
+}
+fn ensure_policy(db: &Connection, policy: &crate::sync::AppSettings) -> JoinResult<()> {
+    if SettingsRepository::new(db)
+        .load_app_settings()
+        .map_err(|_| "storage")?
+        .unwrap_or_default()
+        != *policy
+    {
+        return Err("stale");
+    }
+    Ok(())
+}
+impl JournalStore for GuardedJournal<'_> {
+    fn read(&self) -> JoinResult<Option<String>> {
+        let _lock = settings::SETTINGS_LOCK.lock().map_err(|_| "storage")?;
+        self.context.ensure_current(self.db)?;
+        ensure_policy(self.db, self.policy)?;
+        SqliteJournal {
+            db: self.db,
+            namespace: &self.context.namespace,
+        }
+        .read()
+    }
+    fn compare_and_set(&self, old: Option<&str>, next: &str) -> JoinResult<()> {
+        let _lock = settings::SETTINGS_LOCK.lock().map_err(|_| "storage")?;
+        let tx = self.db.unchecked_transaction().map_err(|_| "storage")?;
+        self.context.ensure_current(&*tx)?;
+        ensure_policy(&tx, self.policy)?;
+        SqliteJournal {
+            db: &tx,
+            namespace: &self.context.namespace,
+        }
+        .compare_and_set(old, next)?;
+        tx.commit().map_err(|_| "storage")
+    }
+}
+struct GuardedTransport<'a> {
+    base: NativeTransport,
+    db: &'a Connection,
+    context: &'a TransferContext,
+    policy: &'a crate::sync::AppSettings,
+}
+impl ObjectTransport for GuardedTransport<'_> {
+    async fn get(&self, path: &str) -> JoinResult<Option<Download>> {
+        ensure_policy(self.db, self.policy)?;
+        self.context.ensure_current(self.db)?;
+        let r = self.base.get(path).await;
+        self.context.ensure_current(self.db)?;
+        r
+    }
+    async fn put(&self, path: &str, wire: &str, etag: Option<&str>) -> JoinResult<()> {
+        ensure_policy(self.db, self.policy)?;
+        self.context.ensure_current(self.db)?;
+        let r = self.base.put(path, wire, etag).await;
+        self.context.ensure_current(self.db)?;
+        r
+    }
+}
+
+pub async fn act(app: AppHandle, action: String) -> JoinResult<ManualView> {
+    if !["status", "send", "sync"].contains(&action.as_str()) {
+        return Err("invalid");
+    }
+    // SQLite and key-store work run off the WebView/main thread, without a Send future borrowing SQLite.
+    tauri::async_runtime::spawn_blocking(move || {
+        let _single = LOCK.try_lock().map_err(|_| "busy")?;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|_| "network")?;
+        runtime.block_on(run(&app, &action))
+    })
+    .await
+    .map_err(|_| "storage")?
+}
+async fn run(app: &AppHandle, action: &str) -> JoinResult<ManualView> {
+    let mut db = settings::database(app)?;
+    let context = {
+        let _lock = settings::SETTINGS_LOCK.lock().map_err(|_| "storage")?;
+        let mut vault = platform_secret_store();
+        let local =
+            ensure_local_device_identity(&mut db, &mut vault, now()?).map_err(|_| "identity")?;
+        match transfer_context::restore(&db, &vault, &local) {
+            Ok(Some(c)) => c,
+            Ok(None) | Err("notJoined") => {
+                return Ok(ManualView {
+                    status: "notJoined".into(),
+                    ..Default::default()
+                })
+            }
+            Err(e) => return Err(e),
+        }
+    };
+    let policy = SettingsRepository::new(&db)
+        .load_app_settings()
+        .map_err(|_| "storage")?
+        .unwrap_or_default();
+    if action != "status" && !policy.sync_enabled {
+        return Err("paused");
+    }
+    relay_journal::update(
+        &GuardedJournal {
+            db: &db,
+            context: &context,
+            policy: &policy,
+        },
+        |s| {
+            relay_journal::retain_received(
+                s,
+                if policy.history_enabled {
+                    policy.history_limit as usize
+                } else {
+                    0
+                },
+                if policy.retention_days > 0 {
+                    now()?.saturating_sub(u64::from(policy.retention_days) * 86400000)
+                } else {
+                    0
+                },
+            )
+        },
+    )?;
+    if action == "send" {
+        let item = crate::clipboard::read_clipboard_text()
+            .map_err(|_| "clipboard")?
+            .into_item()
+            .ok_or("clipboard")?;
+        let time = now()?;
+        let seq = {
+            let _lock = settings::SETTINGS_LOCK.lock().map_err(|_| "storage")?;
+            context.ensure_current(&db)?;
+            LocalIdentityRepository::new(&mut db)
+                .allocate_origin_seq(time)
+                .map_err(|_| "storage")?
+        };
+        let event = objects::seal_event(
+            ObjectHeader {
+                relay_version: 1,
+                kind: "event".into(),
+                space_id: context.scope.space_id.clone(),
+                key_version: context.scope.key_version,
+                device_id: context.scope.device_id.clone(),
+                object_id: uuid::Uuid::new_v4().to_string(),
+                revision: seq,
+                created_at: time,
+                expires_at: time + objects::TTL,
+            },
+            item.as_str(),
+            0,
+            &context.root,
+            &context.identity,
+        )?;
+        let store = GuardedJournal {
+            db: &db,
+            context: &context,
+            policy: &policy,
+        };
+        let network = NativeTransport {
+            client: client(&context)?,
+            prefix: context.scope.config.prefix.clone(),
+        };
+        RelayTransfer {
+            store: &store,
+            transport: &network,
+            space_id: &context.scope.space_id,
+            key_version: context.scope.key_version,
+            device_id: &context.scope.device_id,
+            root: &context.root,
+            identity: &context.identity,
+        }
+        .enqueue(&event, time)?;
+        // Local enqueue is a separate command from network work. The UI can show it immediately even offline.
+        return view(&db, &context, "queued", &policy);
+    }
+    if action == "status" {
+        return view(&db, &context, "ready", &policy);
+    }
+    let store = GuardedJournal {
+        db: &db,
+        context: &context,
+        policy: &policy,
+    };
+    let network = GuardedTransport {
+        base: NativeTransport {
+            client: client(&context)?,
+            prefix: context.scope.config.prefix.clone(),
+        },
+        db: &db,
+        context: &context,
+        policy: &policy,
+    };
+    let transfer = RelayTransfer {
+        store: &store,
+        transport: &network,
+        space_id: &context.scope.space_id,
+        key_version: context.scope.key_version,
+        device_id: &context.scope.device_id,
+        root: &context.root,
+        identity: &context.identity,
+    };
+    let result = tokio::time::timeout(std::time::Duration::from_secs(45), async {
+        for _ in 0..8 {
+            if !transfer.upload_one(now()?).await? {
+                break;
+            }
+        }
+        if policy.auto_receive_enabled {
+            for peer in &context.peers {
+                let prefix = format!(
+                    "{}spaces/{}/v{}/devices/{}/indexes/",
+                    context.scope.config.prefix,
+                    context.scope.space_id,
+                    context.scope.key_version,
+                    peer.device_id
+                );
+                context.ensure_current(&db)?;
+                let list = network
+                    .base
+                    .client
+                    .list_prefix(&prefix, None)
+                    .await
+                    .map_err(|_| "network")?;
+                context.ensure_current(&db)?;
+                if list.next_token.is_some() {
+                    return Err("capacity");
+                }
+                let mut pages: Vec<u64> = vec![];
+                for key in list.keys {
+                    let part = key
+                        .strip_prefix(&prefix)
+                        .and_then(|v| v.strip_suffix(".json"))
+                        .ok_or("invalid")?;
+                    let page = part.parse::<u64>().map_err(|_| "invalid")?;
+                    if page.to_string() != part {
+                        return Err("invalid");
+                    };
+                    pages.push(page);
+                }
+                pages.sort_unstable_by(|a, b| b.cmp(a));
+                for page in pages {
+                    match transfer
+                        .receive_page(
+                            &peer.device_id,
+                            fixed::<32>(&peer.identity)?,
+                            page,
+                            now()?,
+                            if policy.history_enabled {
+                                policy.history_limit as usize
+                            } else {
+                                0
+                            },
+                        )
+                        .await
+                    {
+                        Ok(_) | Err("expired") => {}
+                        Err(e) => return Err(e),
+                    }
+                }
+                transfer.flush_ack(now()?).await?;
+                match transfer
+                    .receive_ack(&peer.device_id, fixed::<32>(&peer.identity)?, now()?)
+                    .await
+                {
+                    Ok(_) | Err("expired") => {}
+                    Err(e) => return Err(e),
+                }
+            }
+        }
+        Ok(())
+    })
+    .await
+    .unwrap_or(Err("network"));
+    if result == Err("stale") {
+        return Err("stale");
+    }
+    view(
+        &db,
+        &context,
+        match result {
+            Ok(()) => "synced",
+            Err(e) => e,
+        },
+        &policy,
+    )
+}
+fn client(c: &TransferContext) -> JoinResult<S3Client> {
+    S3Client::new(
+        c.scope.config.clone(),
+        Credentials::new(
+            c.credentials.access_key.to_string(),
+            c.credentials.secret_key.to_string(),
+        )
+        .map_err(|_| "credentials")?,
+    )
+    .map_err(|_| "network")
+}
+fn view(
+    db: &Connection,
+    c: &TransferContext,
+    status: &str,
+    policy: &crate::sync::AppSettings,
+) -> JoinResult<ManualView> {
+    let store = GuardedJournal {
+        db,
+        context: c,
+        policy,
+    };
+    let time = now()?;
+    let state = relay_journal::load(&store)?.1;
+    let mut wires = if policy.history_enabled {
+        state.history
+    } else {
+        vec![]
+    };
+    if let Some(latest) = state.latest {
+        if !wires.contains(&latest) {
+            wires.push(latest)
+        }
+    }
+    let mut received = vec![];
+    for wire in wires {
+        let obj = objects::parse_object(&wire)?;
+        let h = &obj.header;
+        if policy.retention_days > 0
+            && h.created_at
+                .saturating_add(u64::from(policy.retention_days) * 86400000)
+                <= time
+        {
+            continue;
+        }
+        let Some(peer) = c.peers.iter().find(|p| p.device_id == h.device_id) else {
+            continue;
+        };
+        let (_, data) = objects::open_event(
+            &wire,
+            &ObjectContext {
+                kind: "event".into(),
+                space_id: c.scope.space_id.clone(),
+                key_version: c.scope.key_version,
+                device_id: peer.device_id.clone(),
+                object_id: h.object_id.clone(),
+                identity: fixed::<32>(&peer.identity)?,
+            },
+            &c.root,
+            time.min(h.expires_at - 1),
+        )?;
+        let text = String::from_utf8(
+            crate::crypto::decode_base64url(&data.text_base64).map_err(|_| "invalid")?,
+        )
+        .map_err(|_| "invalid")?;
+        received.push(ReceivedText {
+            id: h.object_id.clone(),
+            text,
+            created_at: h.created_at,
+            device_id: h.device_id.clone(),
+        });
+    }
+    received.sort_by(|a, b| {
+        b.created_at
+            .cmp(&a.created_at)
+            .then(b.device_id.cmp(&a.device_id))
+            .then(b.id.cmp(&a.id))
+    });
+    received.truncate(if policy.history_enabled {
+        (policy.history_limit as usize).max(1)
+    } else {
+        1
+    });
+    c.ensure_current(db)?;
+    Ok(ManualView {
+        configured: true,
+        status: status.into(),
+        pending: state.outbox.len(),
+        received,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn application_policy_change_invalidates_an_inflight_pass() {
+        let db = crate::storage::open_in_memory_database().unwrap();
+        let policy = crate::sync::AppSettings::default();
+        assert!(ensure_policy(&db, &policy).is_ok());
+        let mut changed = policy.clone();
+        changed.sync_enabled = false;
+        SettingsRepository::new(&db)
+            .save_app_settings(&changed, 1)
+            .unwrap();
+        assert_eq!(ensure_policy(&db, &policy), Err("stale"));
+        changed = policy.clone();
+        changed.history_enabled = false;
+        SettingsRepository::new(&db)
+            .save_app_settings(&changed, 2)
+            .unwrap();
+        assert_eq!(ensure_policy(&db, &policy), Err("stale"));
+    }
+    #[test]
+    fn received_history_order_and_retention_do_not_follow_download_order() {
+        let vector: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../protocol/test-vectors/s3/objects.json"
+        ))
+        .unwrap();
+        let mut event: objects::SealedObject =
+            serde_json::from_value(vector["event"].clone()).unwrap();
+        let old = serde_json::to_string(&event).unwrap();
+        event.header.created_at += 1;
+        event.header.expires_at += 1;
+        event.header.revision += 1;
+        let newer = serde_json::to_string(&event).unwrap();
+        // Synthetic sealed envelopes test local ordering; authentication occurs before record_received.
+        let mut journal = relay_journal::Journal::default();
+        relay_journal::record_received(&mut journal, &newer, 1).unwrap();
+        relay_journal::record_received(&mut journal, &old, 1).unwrap();
+        assert_eq!(journal.latest.as_deref(), Some(newer.as_str()));
+        assert_eq!(journal.history, vec![newer.clone()]);
+        relay_journal::retain_received(&mut journal, 0, 0).unwrap();
+        assert!(journal.history.is_empty());
+        assert_eq!(journal.latest.as_deref(), Some(newer.as_str()));
+        relay_journal::retain_received(&mut journal, 0, event.header.created_at + 1).unwrap();
+        assert!(journal.latest.is_none());
+    }
+}

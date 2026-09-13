@@ -1,0 +1,63 @@
+import { S3ManualStore } from '../store/S3ManualStore';
+import { S3ManualView, S3ReceivedText, emptyS3ManualView } from '../services/sync/S3ManualService';
+import { EggClipColors } from '../theme/Colors';
+import { APP_FOREGROUND_STORAGE_KEY } from '../utils/AppLifecycle';
+
+@Component
+export struct S3ManualCard {
+  private store:S3ManualStore|null=null;
+  private active:boolean=false;
+  @State private view:S3ManualView=emptyS3ManualView();
+  @State private busy:boolean=false;
+  @State private expanded:boolean=false;
+  @StorageLink(APP_FOREGROUND_STORAGE_KEY) @Watch('foregroundChanged') private foreground:boolean=false;
+  aboutToAppear():void{
+    this.active=true;
+    const context=this.getUIContext().getHostContext();
+    if(context!==undefined)this.store=new S3ManualStore(context,()=>this.active && this.foreground,
+      (view:S3ManualView,busy:boolean)=>{this.view=view;this.busy=busy;});
+    this.store?.refresh();
+  }
+  private foregroundChanged():void{if(this.active && this.foreground)this.store?.refresh();}
+  aboutToDisappear():void{this.active=false;this.store?.dispose();this.store=null;this.view=emptyS3ManualView();}
+  private text(key:string):string{
+    const manager=this.getUIContext().getHostContext()?.resourceManager;
+    try{return manager?.getStringByNameSync(`relay_manual_${key}`) ?? '';}
+    catch(_){return manager?.getStringByNameSync('relay_manual_network') ?? '';}
+  }
+  build(){
+    Column({space:12}){
+      Button(this.text('title')).fontSize(15).fontColor(EggClipColors.textPrimary)
+        .backgroundColor(Color.Transparent).onClick(()=>{this.expanded=!this.expanded;if(this.expanded)this.store?.run('status');})
+      if(this.expanded){
+        Text(this.text('notice')).fontSize(12).lineHeight(19).fontColor(EggClipColors.textSecondary)
+        Text(this.text(this.view.status)).fontSize(13).fontColor(EggClipColors.textSecondary)
+        Text(`${this.text('pending')} ${this.view.pending}`).fontSize(12).fontColor(EggClipColors.textSecondary)
+        Text(this.text('send')).fontSize(13).fontColor(EggClipColors.textPrimary)
+        Flex({wrap:FlexWrap.Wrap}){
+          Row(){
+            PasteButton({text:PasteDescription.PASTE,buttonType:ButtonType.Capsule})
+              .height(42).fontSize(14).enabled(!this.busy && this.foreground && this.view.configured)
+              .onClick((_event:ClickEvent,result:PasteButtonOnClickResult)=>{if(result===PasteButtonOnClickResult.SUCCESS)this.store?.run('send');})
+          }.margin({right:8,bottom:8})
+          Button(this.text('sync')).height(42).fontSize(14).margin({right:8,bottom:8})
+            .fontColor(EggClipColors.onPrimary).backgroundColor(EggClipColors.primary)
+            .enabled(!this.busy && this.foreground && this.view.configured).onClick(()=>this.store?.run('sync'))
+          Button(this.text('refresh')).height(42).fontSize(14).margin({bottom:8})
+            .fontColor(EggClipColors.textPrimary).backgroundColor(EggClipColors.controlBackground)
+            .enabled(!this.busy && this.foreground).onClick(()=>this.store?.run('status'))
+        }
+        if(this.busy){LoadingProgress().width(24).height(24)}
+        if(this.view.received.length===0){Text(this.text('empty')).fontSize(13).fontColor(EggClipColors.textSecondary)}
+        ForEach(this.view.received,(item:S3ReceivedText)=>{
+          Column({space:8}){
+            Text(item.text.length>1200?`${item.text.slice(0,1200)}…`:item.text).fontSize(14).lineHeight(22).fontColor(EggClipColors.textPrimary)
+            Text(new Date(item.createdAt).toLocaleString()).fontSize(11).fontColor(EggClipColors.textSecondary)
+            Button(this.text('copy')).height(40).fontSize(13).enabled(!this.busy && this.foreground)
+              .fontColor(EggClipColors.textPrimary).backgroundColor(EggClipColors.controlBackground).onClick(()=>this.store?.copy(item.id))
+          }.alignItems(HorizontalAlign.Start).width('100%').padding(12).borderRadius(12).backgroundColor(EggClipColors.controlBackground)
+        },(item:S3ReceivedText)=>item.id)
+      }
+    }.width('100%').alignItems(HorizontalAlign.Start).padding(16).borderRadius(20).backgroundColor(EggClipColors.cardBackground)
+  }
+}

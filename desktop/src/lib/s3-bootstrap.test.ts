@@ -359,6 +359,30 @@ describe('actual Harmony join controller', () => {
     const expired = new S3JoinController(async () => session, () => 200);
     await expired.run('join'); expect(await expired.run('confirm')).toMatchObject({ error: 'expired', phase: 'review' });
     const broken = new S3JoinController(async () => { throw new Error('secret URL'); }, () => 1);
-    expect(await broken.run('join')).toMatchObject({ error: 'network', phase: '' });
+    expect(await broken.run('join')).toMatchObject({ error: 'initialization', phase: '' });
+  });
+  it('distinguishes local preparation and confirmation failures from network requests',async()=>{
+    for (const reason of ['settingsRead','identityRead','identityKey','random','keyAgreement','signing','requestProof']) {
+      const controller=new S3JoinController(async()=>{throw new Error(reason);},()=>1);
+      expect(await controller.run('join')).toMatchObject({phase:'',error:reason});
+    }
+    const preparation=new S3JoinController(async()=>{throw new Error('crypto');},()=>1);
+    expect(await preparation.run('join')).toMatchObject({error:'initialization'});
+    let submitted=0;
+    const confirmation=new S3JoinController(async()=>({expiresAt:()=>100,confirmationCode:async()=>{throw new Error('crypto');},
+      submit:async()=>{submitted++;},pollAndImport:async()=>null}),()=>1);
+    expect(await confirmation.run('join')).toMatchObject({phase:'',error:'confirmation'});expect(submitted).toBe(0);
+    const network=new S3JoinController(async()=>({expiresAt:()=>100,confirmationCode:async()=>'123456',
+      submit:async()=>{throw new Error('private SDK diagnostic');},pollAndImport:async()=>null}),()=>1);
+    await network.run('join');expect(await network.run('confirm')).toMatchObject({phase:'review',error:'network'});
+  });
+  it('preserves safe space-key failure stages after encrypted delivery and never reports joined',async()=>{
+    for(const stage of ['spaceKeyImport','spaceKeyImportAes','spaceKeyImportHmac','spaceKeyRandom','spaceKeyEncrypt',
+      'spaceKeyDecrypt','spaceKeyMac','spaceKeyReadback','spaceKeyMacMatch']) {
+      const controller=new S3JoinController(async()=>({expiresAt:()=>100,confirmationCode:async()=>'123456',
+        submit:async()=>{},pollAndImport:async()=>{throw new Error(stage);}}),()=>1);
+      await controller.run('join');await controller.run('confirm');
+      expect(await controller.run('poll')).toMatchObject({phase:'receiving',error:stage});
+    }
   });
 });

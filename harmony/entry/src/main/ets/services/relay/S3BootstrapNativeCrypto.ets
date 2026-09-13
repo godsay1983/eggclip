@@ -2,7 +2,7 @@ import { util } from '@kit.ArkTS';
 import { S3NativeCrypto } from './S3NativeAdapters';
 import { JoinCrypto, JoinCipher, JoinError, joinFixed } from './S3BootstrapProtocol';
 import { Ed25519HuksIdentityService } from '../crypto/Ed25519HuksIdentityService';
-import { X25519KeyAgreementService } from '../crypto/X25519KeyAgreementService';
+import { X25519RawKeyAgreementService } from '../crypto/X25519RawKeyAgreementService';
 import { AesGcmCryptoService } from '../crypto/AesGcmCryptoService';
 import { CryptoVectorService, decodeBase64Url, encodeBase64Url } from '../crypto/CryptoVectorService';
 
@@ -10,21 +10,23 @@ export class S3BootstrapNativeCrypto implements JoinCrypto {
   private hash: S3NativeCrypto = new S3NativeCrypto();
   private identity: Ed25519HuksIdentityService = new Ed25519HuksIdentityService();
   private verification: CryptoVectorService = new CryptoVectorService();
-  private agreement: X25519KeyAgreementService = new X25519KeyAgreementService();
+  private agreement: X25519RawKeyAgreementService = new X25519RawKeyAgreementService();
   private cipher: AesGcmCryptoService = new AesGcmCryptoService();
   hmac(key: Uint8Array, bytes: Uint8Array): Promise<Uint8Array> { return this.hash.hmac(key, bytes); }
   async sign(reference: string, message: string): Promise<string> {
     const result = await this.identity.signAuthTranscriptWithRef(reference, message);
-    if (!result.ok || result.signature === undefined) throw new JoinError('crypto');
+    if (!result.ok || result.signature === undefined) throw new JoinError('signing');
     return result.signature;
   }
   async verify(publicKey: string, message: string, signature: string): Promise<boolean> {
     return this.verification.verifyEd25519Signature(publicKey, message, signature).ok;
   }
   async agree(privateKey: string, peer: string): Promise<Uint8Array> {
-    const result = this.agreement.deriveSharedSecret(privateKey, peer);
-    if (!result.ok || result.sharedSecret === undefined) throw new JoinError('crypto');
-    return joinFixed(result.sharedSecret, 32);
+    const scalar = joinFixed(privateKey, 32);
+    try {
+      return await this.agreement.deriveSharedSecret(scalar, joinFixed(peer, 32));
+    } catch (_) { throw new JoinError('crypto'); }
+    finally { scalar.fill(0); }
   }
   async publicKey(privateKey: string): Promise<string> {
     // X25519 public key is scalar multiplication by the standard base point 9.

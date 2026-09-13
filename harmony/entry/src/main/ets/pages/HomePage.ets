@@ -1,4 +1,5 @@
 import { common } from '@kit.AbilityKit';
+import { S3ManualCard } from '../components/S3ManualCard';
 import { ClipboardBridgeService } from '../services/clipboard/ClipboardBridgeService';
 import {
   HistoryStore,
@@ -213,6 +214,7 @@ export struct HomePage {
           }
         }
         .width('100%')
+        S3ManualCard()
       }
       .width('100%')
       .constraintSize({ maxWidth: 960 })

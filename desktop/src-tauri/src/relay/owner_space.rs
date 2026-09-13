@@ -10,13 +10,54 @@ use zeroize::Zeroizing;
 const KEY: &str = "s3_relay_owner_v1";
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct OwnerSpace {
+pub(super) struct OwnerSpace {
     version: u32,
     config: S3RelayConfig,
-    space_id: String,
+    pub space_id: String,
     owner_id: String,
     owner_identity: String,
-    key_ref: String,
+    pub key_ref: String,
+}
+
+pub(super) fn restore(
+    db: &Connection,
+    config: &S3RelayConfig,
+    local: &LocalDeviceIdentitySummary,
+) -> JoinResult<Option<OwnerSpace>> {
+    let raw: Option<String> = db
+        .query_row("SELECT value FROM app_metadata WHERE key=?1", [KEY], |r| {
+            r.get(0)
+        })
+        .optional()
+        .map_err(|_| "storage")?;
+    let Some(raw) = raw else { return Ok(None) };
+    let owner: OwnerSpace = serde_json::from_str(&raw).map_err(|_| "storage")?;
+    owner.config.validate().map_err(|_| "storage")?;
+    let key = owner
+        .key_ref
+        .strip_prefix("eggclip.relay.owner.")
+        .ok_or("storage")?;
+    if owner.version != 1
+        || uuid::Uuid::parse_str(key)
+            .map_err(|_| "storage")?
+            .to_string()
+            != key
+        || uuid::Uuid::parse_str(&owner.space_id)
+            .map_err(|_| "storage")?
+            .to_string()
+            != owner.space_id
+    {
+        return Err("storage");
+    }
+    if serde_json::to_string(&owner.config).map_err(|_| "storage")?
+        != serde_json::to_string(config).map_err(|_| "storage")?
+    {
+        return Err("target");
+    }
+    if owner.owner_id != local.device_id || owner.owner_identity != local.identity_public_key {
+        return Err("identity");
+    }
+    Ok(Some(owner))
 }
 
 #[cfg(test)]

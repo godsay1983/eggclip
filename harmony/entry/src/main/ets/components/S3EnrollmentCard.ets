@@ -31,13 +31,18 @@ export struct S3EnrollmentCard {
     catch (_) { return key; }
   }
   private async perform(action: string): Promise<void> {
-    if (this.busy || this.store === null || !this.active || !this.foreground) return;
+    if (this.busy || !this.active) return;
+    if (this.store === null) { this.showError('initialization'); return; }
+    if (!this.foreground) { this.showError('foreground'); return; }
     this.busy = true;
     try {
       const previous = this.view.phase;
       const next = action === 'paste' ? await this.store.pasteInvitation() : await this.store.run(action);
       if (this.active) { this.view = next; if (next.phase === 'joined' && previous !== 'joined') this.onJoined(); }
     } finally { this.busy = false; }
+  }
+  private showError(error: string): void {
+    this.view = { phase:this.view.phase, code:this.view.code, expiresAt:this.view.expiresAt, error };
   }
   build() {
     Column({ space: 10 }) {
@@ -48,6 +53,7 @@ export struct S3EnrollmentCard {
           .fontSize(14).height(42).enabled(!this.busy)
           .onClick((_event: ClickEvent, result: PasteButtonOnClickResult) => {
             if (result === PasteButtonOnClickResult.SUCCESS) this.perform('paste');
+            else this.showError('clipboardPermission');
           })
       } else {
         Text(this.text(this.view.phase)).fontSize(13).lineHeight(20).fontColor(EggClipColors.textSecondary)
@@ -63,7 +69,9 @@ export struct S3EnrollmentCard {
         Button(this.text('cancel')).width('100%').enabled(!this.busy)
           .fontColor(EggClipColors.textPrimary).backgroundColor(EggClipColors.controlBackground).onClick(() => this.perform('cancel'))
       }
-      if (this.busy) { LoadingProgress().width(24).height(24) }
+      if (this.busy) {
+        Row({ space:8 }) { LoadingProgress().width(24).height(24); Text(this.text('working')).fontSize(12).fontColor(EggClipColors.textSecondary) }
+      }
       if (this.view.error.length > 0) { Text(this.text(this.view.error)).fontSize(12).lineHeight(19).fontColor(EggClipColors.textSecondary) }
       if (this.view.expiresAt > 0 && this.now >= this.view.expiresAt && this.view.phase !== 'joined') {
         Text(this.text('expired')).fontSize(12).fontColor(EggClipColors.textSecondary)

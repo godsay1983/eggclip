@@ -4,6 +4,7 @@ import { S3Signer, ascii, hex } from '../../../main/ets/services/relay/S3Protoco
 import { util } from '@kit.ArkTS';
 import { S3CredentialAssetStore } from '../../../main/ets/services/relay/S3CredentialAssetStore';
 import { S3BootstrapNativeCrypto } from '../../../main/ets/services/relay/S3BootstrapNativeCrypto';
+import { encodeBase64Url } from '../../../main/ets/services/crypto/CryptoVectorService';
 import { abilityDelegatorRegistry } from '@kit.TestKit';
 import { S3BootstrapRdbRepository } from '../../../main/ets/data/repositories/S3BootstrapRdbRepository';
 import { Database } from '../../../main/ets/data/db/Database';
@@ -16,10 +17,16 @@ import { S3ObjectProtocol, ObjectContext, parseObject, eventText } from '../../.
 import { S3_OBJECT_EVENT, S3_OBJECT_INDEX, S3_OBJECT_ACK, S3_OBJECT_IDENTITY } from './S3ObjectVector';
 import { S3JournalRdbRepository } from '../../../main/ets/data/repositories/S3JournalRdbRepository';
 import { Journal, loadJournal, updateJournal } from '../../../main/ets/services/sync/S3Journal';
+import { TransferScope, transferNamespace } from '../../../main/ets/services/relay/S3TransferContext';
 
 // Requires a Harmony device runtime. Local Test SDK stubs return empty digests.
 export default function s3RelayNativeTest() {
   describe('S3RelayNative', () => {
+    it('transfer_namespace_matches_shared_scope_vector_with_native_hash', 0, async () => {
+      const scope:TransferScope={config:{schemaVersion:1,endpoint:'https://s3.example.com',region:'us-east-1',bucket:'clip-test',prefix:'eggclip/',pathStyle:true},
+        spaceId:'20000000-0000-4000-8000-000000000001',keyVersion:1,deviceId:'40000000-0000-4000-8000-000000000001',identity:'5_FioQvsVZr-oZXk3OhLaVaNXSywlj60RsBoXisX8vA'};
+      expect(await transferNamespace(scope,new S3NativeCrypto())).assertEqual('f80d772f-64c7-8f73-a62a-7ff6458f823c');
+    });
     it('relay_journal_rdb_reopens_and_rejects_stale_commit', 0, async () => {
       const context=abilityDelegatorRegistry.getAbilityDelegator().getAppContext();
       const namespace=util.generateRandomUUID(false);const store=new S3JournalRdbRepository(context,namespace);
@@ -33,7 +40,35 @@ export default function s3RelayNativeTest() {
         const restored=(await loadJournal(new S3JournalRdbRepository(context,namespace))).state;
         expect(restored.publishedSeq).assertEqual(2);expect(restored.latest).assertEqual(S3_OBJECT_EVENT);
       } finally {
-        const db=await Database.getStore(context);await db.executeSql('DELETE FROM app_metadata WHERE key=?',[`s3_journal_v1:${namespace}`]);
+        const db=await Database.getStore(context);await db.executeSql('DELETE FROM app_metadata WHERE key=? OR key LIKE ?',[`s3_journal_v1:${namespace}`,`s3_journal_v1:${namespace}:chunk:%`]);
+      }
+    });
+    it('relay_journal_rdb_full_capacity_uses_small_rows', 0, async () => {
+      const context=abilityDelegatorRegistry.getAbilityDelegator().getAppContext();
+      const namespace=util.generateRandomUUID(false),store=new S3JournalRdbRepository(context,namespace);
+      // Synthetic ASCII payload exercises the adapter's full envelope, not real clipboard content.
+      const value='a'.repeat(16777216);
+      try {
+        await store.compareAndSet(null,value);
+        expect(await new S3JournalRdbRepository(context,namespace).read()).assertEqual(value);
+        const db=await Database.getStore(context);
+        const rows=await db.querySql('SELECT MAX(LENGTH(value)) AS size FROM app_metadata WHERE key LIKE ?',[`s3_journal_v1:${namespace}:chunk:%`]);
+        try {expect(rows.goToFirstRow()).assertTrue();expect(rows.getLong(rows.getColumnIndex('size'))).assertEqual(65536);}finally{rows.close();}
+      } finally {
+        const db=await Database.getStore(context);await db.executeSql('DELETE FROM app_metadata WHERE key=? OR key LIKE ?',[`s3_journal_v1:${namespace}`,`s3_journal_v1:${namespace}:chunk:%`]);
+      }
+    });
+    it('relay_journal_manifest_rejects_changed_setting_without_partial_publication', 0, async () => {
+      const context=abilityDelegatorRegistry.getAbilityDelegator().getAppContext();
+      const namespace=util.generateRandomUUID(false),key=`synthetic-setting:${namespace}`;
+      const db=await Database.getStore(context);
+      const store=new S3JournalRdbRepository(context,namespace,async()=>{},[{key,value:'old'}]);
+      try {
+        await db.insert('app_metadata',{key,value:'changed',updated_at:Date.now()});
+        let rejected=false;try{await store.compareAndSet(null,'{}');}catch(_){rejected=true;}
+        expect(rejected).assertTrue();expect(await new S3JournalRdbRepository(context,namespace).read()).assertNull();
+      } finally {
+        await db.executeSql('DELETE FROM app_metadata WHERE key=? OR key=? OR key LIKE ?',[key,`s3_journal_v1:${namespace}`,`s3_journal_v1:${namespace}:chunk:%`]);
       }
     });
     it('s3_object_vectors_decrypt_with_non_exportable_huks_root', 0, async () => {
@@ -106,6 +141,10 @@ export default function s3RelayNativeTest() {
       // Synthetic scalar from protocol/test-vectors/s3/bootstrap.json, never a real device key.
       const publicKey = await crypto.publicKey('QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVpbXF1eX2A');
       expect(publicKey).assertEqual('ZLEBsdC-WocEvQePmJUAH8A-jp-VIvGI3RKNmEbUhGY');
+      // RFC 7748 shared secret checks actual peer agreement, not only base-point multiplication.
+      const secret = await crypto.agree('dwdtCnMYpX08FsFyUbJmRd9ML4frwJkqsXf7pR25LCo', '3p7bfXt9wbTTW2HC7OQ1Nz-DQ8hbeGdNrfx-FG-IK08');
+      expect(encodeBase64Url(secret)).assertEqual('Sl2dW6TOLeFyjjv0gDUPJeB-IclH0Z4zdvCbPB4WF0I');
+      secret.fill(0);
       const key = new Uint8Array(32); key.fill(7);
       const nonce = '4eLj5OXm5-jp6uvs';
       const cipher = await crypto.encrypt(key, nonce, 'synthetic-aad', 'synthetic-grant');

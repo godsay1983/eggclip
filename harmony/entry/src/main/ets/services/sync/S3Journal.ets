@@ -1,4 +1,4 @@
-import { ObjectCheckpoint, SealedObject, objectPath, nextCheckpoint } from '../relay/S3ObjectProtocol';
+import { ObjectCheckpoint, SealedObject, objectPath, nextCheckpoint, parseObject } from '../relay/S3ObjectProtocol';
 import { JoinError } from '../relay/S3BootstrapProtocol';
 export interface JournalStore { read():Promise<string|null>; compareAndSet(old:string|null,next:string):Promise<void>; }
 export interface Publication { wire:string; etag:string|null; }
@@ -43,6 +43,20 @@ export function rememberEvent(s:Journal,event:SealedObject):boolean {
     return false;
   }
   s.seen.push({deviceId:h.deviceId,seq:h.revision,eventId:h.objectId,signature:event.signature,expiresAt:h.expiresAt}); return true;
+}
+function compareEvents(a:string,b:string):number {
+  const x=parseObject(a).header,y=parseObject(b).header;
+  return x.createdAt-y.createdAt || (x.deviceId<y.deviceId?-1:x.deviceId>y.deviceId?1:0) || x.revision-y.revision || (x.objectId<y.objectId?-1:x.objectId>y.objectId?1:0);
+}
+export function retainReceived(s:Journal,limit:number,cutoff:number):void {
+  s.history=s.history.filter((wire:string)=>parseObject(wire).header.createdAt>=cutoff);
+  s.history.sort(compareEvents);s.history=s.history.slice(Math.max(0,s.history.length-limit));
+  if(s.latest!==null && parseObject(s.latest).header.createdAt<cutoff)s.latest=null;
+}
+export function recordReceived(s:Journal,wire:string,limit:number):void {
+  if(s.latest===null || compareEvents(s.latest,wire)<0)s.latest=wire;
+  if(limit>0)s.history.push(wire);
+  retainReceived(s,limit,0);
 }
 export function recordCheckpoint(s:Journal,v:SealedObject):void {
   const path=objectPath(v.header); const next=nextCheckpoint(v,s.checkpoints.find((p:ObjectCheckpoint)=>p.path===path) ?? null);

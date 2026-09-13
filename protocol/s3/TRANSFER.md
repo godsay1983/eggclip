@@ -1,6 +1,6 @@
 # S3-06 transfer engine — implementation status
 
-Updated: 2026-09-13. **S3-06 remains in progress.** The engine described here is not yet called by the application clipboard flow. Saving S3 settings or enrolling a device still does not upload clipboard content.
+Updated: 2026-09-13. **S3-06 manual application closure is implemented.** Both homepages call the native encrypted transfer engine through explicit user controls. Saving S3 settings or enrolling a device alone still does not upload clipboard content. Automatic operation remains S3-07; real device/service acceptance remains S3-10.
 
 ## Implemented service boundary
 
@@ -29,16 +29,27 @@ An upload response is not a delivery receipt. ACK means durable receipt, not tha
 - A history limit of zero keeps only the latest encrypted received content and protocol bookkeeping, not an optional history list. There are no clipboard writes in this engine, including during recovery.
 - Only a writer may authenticate its own expired index/ACK to renew that same metadata object. Expired received events are not delivered.
 
-## Storage contract and remaining integration
+## Storage and recovery contract
 
 The current adapters store one versioned, bounded JSON journal under `app_metadata`, using a canonical UUID namespace. Sensitive content is stored as encrypted object wire data. Limits are 16 MiB per journal, 64 queued outgoing events, 2,048 deduplication identities, 100 history items, 256 checkpoints/reserved paths, 64 pending ACKs and 100 receipts. Capacity failure preserves prior state; these are engine safety caps, not tested native storage capacity guarantees.
 
-Before connecting the engine to the application, finish the following within S3-06 (these are integration notes, not additions to the fixed Roadmap):
+`relay/transfer_context.rs` and HarmonyOS `S3TransferContext.ets` now derive a stable local namespace from a canonical JSON string array: domain `eggclip-relay-local-scope-v1`, endpoint, region, bucket, prefix, path-style (`"1"`/`"0"`), space ID, decimal key version, device ID and public identity. SHA-256 of those public fields is truncated to 16 bytes with UUID version-8/variant bits. This is a local storage identifier, not an event digest, wire identifier or authorization mechanism. The shared `transfer-scope.json` vector is consumed by Rust and actual-ArkTS host tests. Credentials, vault references and settings generation are excluded; resaving credentials does not reset deduplication, while a different target/space/epoch/identity has a different namespace.
 
-1. Persist and restore a namespace bound to the S3 target, space, key epoch and local identity. Reuse the existing global item ID/origin sequence allocation; never reset it on a settings change.
-2. Persist the identities approved by the owner and supply them from trusted local membership records, never from downloaded object fields. Joined clients already receive the owner's identity, but the owner-side transfer roster still needs wiring.
-3. Connect the local clipboard/paste event and received-content repository through an explicit application service; restore credentials/root references safely, report operation results and prevent stale configuration work from committing to a replacement target. Do not introduce LAN/S3 duplicate broadcast implicitly.
-4. Validate native RDB journal size and memory cost before enabling production capture. Partition storage if required. The current adapter has not proved a 16 MiB RDB read on a real device.
+Windows application approval now calls `prepare_delivery_with_member`: the consumed invitation/ciphertext and a local trusted peer record commit in one SQLite transaction before response upload. A failed member write rolls back approval. Retries preserve exact response bytes and do not add another peer. An identity collision or a fifth peer (sixth device including the owner) is refused; the UI distinguishes capacity from network failure. This is the local approved-identity roster, not the signed shared membership/rotation protocol planned for S3-08.
+
+Recovery reads existing owner/joined space state and vault material without creating a replacement space or resetting failed reads. Windows verifies the private seed against the persisted public identity; HarmonyOS `S3TransferNativeFactory` verifies HUKS key availability and signs/verifies a local challenge before constructing native transport, scoped RDB journal and transfer service. Manual homepage services invoke these native APIs. Settings and foreground guards run around network operations and before journal writes. The journal commit checks captured S3/app settings in a short database transaction; stale work cannot commit after a settings change. Already dispatched requests cannot be unsent, but their results cannot switch into a new target namespace.
+
+Older development builds did not persist the owner's approved peer identities. Their approval ledger contains only a binding and encrypted grant, so the application cannot safely infer missing peer keys. Such S3 members need a new invitation once to populate the new owner roster. Do not clear application data or alter existing LAN pairings as a workaround. Normal approvals on this version retain peer identities for recovery.
+
+## S3-06 manual application integration
+
+Both homepages expose a collapsed manual S3 panel. Windows explicitly reads system text; HarmonyOS reads immediately after a successful real PasteButton grant. The service reuses the durable global origin sequence, assigns an immutable event ID and encrypts before enqueue. Local enqueue and network work are separate operations, so an offline upload never blocks the ordinary local clipboard operation. There is no implicit LAN/S3 dual broadcast.
+
+Send queues locally, publishes pending status, then requests one bounded sync pass. Sync uploads up to eight pending events, lists only each pinned peer's index directory (at most 100 keys; truncated lists fail explicitly), reads pages newest first and at most eight unseen events per page, persists verified contents/ACK state and exchanges ACKs. Passes have a 45-second deadline; retry continues idempotently. Upload completion is not a delivery receipt. Received text is decrypted for this dedicated panel and copied only by explicit user action. It does not enter the LAN broadcaster or overwrite the clipboard on catch-up. Owner↔joined-device transfer is supported; arbitrary joined-device↔joined-device trust still needs S3-08 signed membership distribution.
+
+The encrypted received history uses stable event timestamp/device/origin sequence ordering rather than download order. Disabling history retains only the current received event plus encrypted outbox/security checkpoints; limits and retention are applied on manual refresh/send/sync. Seen entries and checkpoints remain independent of display retention. No-history mode can still exchange and acknowledge new text.
+
+HarmonyOS stores the journal in immutable 64 KiB ASCII chunks with a small CAS manifest, avoiding a single 16 MiB cursor row. Staging failure preserves the previous manifest; successful publication with a lost response keeps referenced chunks. Legacy whole-value journals migrate on the next successful write. Host tests cover the 16 MiB boundary, competing writers, failures, reopen, legacy migration and malformed manifests. Real RDB performance/memory acceptance remains S3-10; orphan cleanup after process death belongs to S3-08. No automatic production capture is enabled.
 
 Automatic polling, lifecycle/foreground cancellation, backoff and live-versus-catch-up clipboard policy belong to S3-07. Membership/epoch rotation and expired-object/journal cleanup belong to S3-08. An expired item at the queue head currently returns `expired` and remains queued; automatic cleanup is not implemented. The caller supplies an operation-start clock; production scheduling must recheck deadlines and target generation across asynchronous work.
 
@@ -46,4 +57,4 @@ Automatic polling, lifecycle/foreground cancellation, backoff and live-versus-ca
 
 Rust tests exercise actual SQLite close/reopen and compare-and-set writes, encrypted A→B transfer, ambiguous PUT retry, offline queuing, duplicate origins, wrong identity and missing events. Host tests transpile and exercise the actual ArkTS engine with synthetic crypto identities and an in-memory conditional object store; they cover concurrent enqueue, caller input mutation, persistence failure and competing index updates. This is not a real S3 service or cross-device result.
 
-HarmonyOS LocalTest verifies journal CAS and fail-closed loading. `S3RelayNative` adds `relay_journal_rdb_reopens_and_rejects_stale_commit`, using a random namespace and deleting only its own synthetic row. The device suite must be run on hardware; compilation alone does not prove RDB/HUKS behavior. True cross-platform/native S3 acceptance remains S3-10.
+HarmonyOS LocalTest verifies journal CAS and fail-closed loading. `S3RelayNative` includes `relay_journal_rdb_reopens_and_rejects_stale_commit`, `relay_journal_rdb_full_capacity_uses_small_rows` and `transfer_namespace_matches_shared_scope_vector_with_native_hash`. Tests use random namespaces and remove only their own synthetic rows/chunks. The device suite must be run on hardware; compilation alone does not prove RDB/HUKS behavior. True cross-platform/native S3 acceptance remains S3-10.

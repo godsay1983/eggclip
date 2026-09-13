@@ -126,17 +126,30 @@ export class S3JoiningEnrollment {
   static async fromString(value: string, identity: EnrollmentIdentity, crypto: JoinCrypto, random: EnrollmentRandom,
     transport: S3BootstrapTransport, clock: () => number): Promise<S3JoiningEnrollment> {
     const invite = parseInvitationString(value, clock());
-    const privateKey = await randomText(random, 32);
+    let privateKey:string;
+    let nonce:string;
+    try { privateKey = await randomText(random, 32); nonce = await randomText(random, 32); }
+    catch (_) { throw new JoinError('random'); }
+    let clientEphemeral:string;
+    try { clientEphemeral = await crypto.publicKey(privateKey); }
+    catch (_) { throw new JoinError('keyAgreement'); }
     const request: JoinRequest = { version: 1, invitationId: invite.invitationId, clientId: identity.deviceId,
-      clientIdentity: identity.publicKey, clientEphemeral: await crypto.publicKey(privateKey), nonce: await randomText(random, 32), signature: '', proof: '' };
+      clientIdentity: identity.publicKey, clientEphemeral, nonce, signature: '', proof: '' };
     const protocol = new S3BootstrapProtocol(crypto);
-    const signed = await protocol.signRequest(invite, request, identity.privateKeyRef, clock());
+    let signed:JoinRequest;
+    try { signed = await protocol.signRequest(invite, request, identity.privateKeyRef, clock()); }
+    catch (e) {
+      if (e instanceof JoinError && ['expired', 'invalid', 'identity', 'signing'].includes(e.code)) throw e;
+      throw new JoinError('requestProof');
+    }
     return new S3JoiningEnrollment(invite, signed, privateKey, protocol, transport, clock);
   }
   confirmationCode(): Promise<string> { return this.protocol.confirmationCode(this.invite, this.request, this.clock()); }
   static async forImport(value: string, identity: EnrollmentIdentity, crypto: JoinCrypto, random: EnrollmentRandom,
     transport: S3BootstrapTransport, clock: () => number, importer: S3JoinedImportService): Promise<S3JoiningEnrollment> {
-    const ticket = await importer.capture();
+    let ticket:S3ImportTicket;
+    try { ticket = await importer.capture(); }
+    catch (_) { throw new JoinError('settingsRead'); }
     const session = await S3JoiningEnrollment.fromString(value, identity, crypto, random, transport, clock);
     session.importer = importer; session.importTicket = ticket;
     return session;
