@@ -1,6 +1,6 @@
 import { S3ObjectProtocol, ObjectHeader, ObjectContext, ObjectCheckpoint, SealedObject, IndexData, IndexEntry, AckData, parseObject, objectPath, nextCheckpoint } from '../relay/S3ObjectProtocol';
 import { JoinError } from '../relay/S3BootstrapProtocol';
-import { JournalStore, Journal, Publication, Outgoing, Seen, loadJournal, updateJournal, rememberEvent, recordCheckpoint, reserveRevision, acknowledgedRange, recordReceived } from './S3Journal';
+import { JournalStore, Journal, Publication, Outgoing, Seen, loadJournal, updateJournal, rememberEvent, recordCheckpoint, reserveRevision, acknowledgedRange, recordReceived, retainReceived } from './S3Journal';
 export interface ObjectDownload { wire:string;etag:string; }
 export interface ObjectTransport { get(path:string):Promise<ObjectDownload|null>; put(path:string,wire:string,etag:string|null):Promise<void>; }
 export interface TransferIdentity { spaceId:string;keyVersion:number;deviceId:string;publicKey:string;identityRef:string;rootRef:string; }
@@ -18,11 +18,17 @@ export class S3TransferService {
   private header(kind:string,id:string,revision:number,now:number):ObjectHeader {
     return {relayVersion:1,kind,spaceId:this.local.spaceId,keyVersion:this.local.keyVersion,deviceId:this.local.deviceId,objectId:id,revision,createdAt:now,expiresAt:now+86400000};
   }
-  async enqueue(event:SealedObject,now:number):Promise<void> {
+  async enqueue(event:SealedObject,now:number,historyLimit:number=0,cutoff:number=0):Promise<void> {
     const wire=JSON.stringify(event);
     const snapshot=parseObject(wire);
     await this.protocol.openEvent(wire,this.context('event',this.local.deviceId,snapshot.header.objectId,this.local.publicKey),this.local.rootRef,now);
-    await updateJournal(this.store,async(s:Journal)=>{ if (rememberEvent(s,snapshot)) s.outbox.push({event:wire,index:null}); });
+    await updateJournal(this.store,async(s:Journal)=>{
+      if (rememberEvent(s,snapshot)) {
+        s.outbox.push({event:wire,index:null});
+        if(historyLimit>0)s.history.push(wire);
+      }
+      retainReceived(s,historyLimit,cutoff);
+    });
   }
   private async putExact(path:string,wire:string,etag:string|null):Promise<void> {
     try { await this.network.put(path,wire,etag); }

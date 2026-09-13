@@ -49,6 +49,8 @@ pub struct ReceivedText {
     pub text: String,
     pub created_at: u64,
     pub device_id: String,
+    pub direction: String,
+    pub delivery: String,
 }
 fn now() -> JoinResult<u64> {
     crate::settings::now_ms().map_err(|_| "clock")
@@ -281,7 +283,20 @@ pub(super) fn enqueue_text(
         root: &context.root,
         identity: &context.identity,
     }
-    .enqueue(&event, time)
+    .enqueue_with_history(
+        &event,
+        time,
+        if policy.history_enabled {
+            policy.history_limit as usize
+        } else {
+            0
+        },
+        if policy.retention_days > 0 {
+            time.saturating_sub(u64::from(policy.retention_days) * 86400000)
+        } else {
+            0
+        },
+    )
 }
 
 async fn sync(
@@ -412,7 +427,7 @@ fn client(c: &TransferContext) -> JoinResult<S3Client> {
     )
     .map_err(|_| "network")
 }
-fn view(
+pub(super) fn view(
     db: &Connection,
     c: &TransferContext,
     status: &str,
@@ -435,18 +450,31 @@ fn view(
             wires.push(latest)
         }
     }
+    // Pending work is operational state, not retained history; keep it visible even with history off.
+    for task in &state.outbox {
+        if !wires.contains(&task.event) {
+            wires.push(task.event.clone());
+        }
+    }
     let mut received = vec![];
     for wire in wires {
         let obj = objects::parse_object(&wire)?;
         let h = &obj.header;
-        if policy.retention_days > 0
+        let pending = state.outbox.iter().any(|t| t.event == wire);
+        if !pending
+            && policy.retention_days > 0
             && h.created_at
                 .saturating_add(u64::from(policy.retention_days) * 86400000)
                 <= time
         {
             continue;
         }
-        let Some(peer) = c.peers.iter().find(|p| p.device_id == h.device_id) else {
+        let sent = h.device_id == c.scope.device_id;
+        let identity = if sent {
+            c.identity.public_key()
+        } else if let Some(peer) = c.peers.iter().find(|p| p.device_id == h.device_id) {
+            fixed::<32>(&peer.identity)?
+        } else {
             continue;
         };
         let (_, data) = objects::open_event(
@@ -455,9 +483,9 @@ fn view(
                 kind: "event".into(),
                 space_id: c.scope.space_id.clone(),
                 key_version: c.scope.key_version,
-                device_id: peer.device_id.clone(),
+                device_id: h.device_id.clone(),
                 object_id: h.object_id.clone(),
-                identity: fixed::<32>(&peer.identity)?,
+                identity,
             },
             &c.root,
             time.min(h.expires_at - 1),
@@ -471,6 +499,19 @@ fn view(
             text,
             created_at: h.created_at,
             device_id: h.device_id.clone(),
+            direction: if sent { "sent" } else { "received" }.into(),
+            delivery: if !sent {
+                "received"
+            } else if pending {
+                if h.expires_at <= time {
+                    "expired"
+                } else {
+                    "pending"
+                }
+            } else {
+                "uploaded"
+            }
+            .into(),
         });
     }
     received.sort_by(|a, b| {
@@ -479,10 +520,18 @@ fn view(
             .then(b.device_id.cmp(&a.device_id))
             .then(b.id.cmp(&a.id))
     });
-    received.truncate(if policy.history_enabled {
+    let limit = if policy.history_enabled {
         (policy.history_limit as usize).max(1)
     } else {
         1
+    };
+    let mut retained = 0;
+    received.retain(|v| {
+        if v.delivery == "pending" || v.delivery == "expired" {
+            return true;
+        }
+        retained += 1;
+        retained <= limit
     });
     c.ensure_current(db)?;
     Ok(ManualView {

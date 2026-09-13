@@ -51,7 +51,7 @@ describe('explicit S3 application controls',()=>{
     expect(get(store).view.status).toBe('storage');expect(get(store).view.received).toEqual([]);
   });
   it('copies only explicitly selected received text, never on receipt',async()=>{
-    const api={run:vi.fn(async()=>({...view(),received:[{id:'test',text:'synthetic',createdAt:1,deviceId:'peer'}]})),copy:vi.fn(async()=>{})};
+    const api={run:vi.fn(async():Promise<RelayManualView>=>({...view(),received:[{id:'test',text:'synthetic',createdAt:1,deviceId:'peer',direction:'received',delivery:'received'}]})),copy:vi.fn(async()=>{})};
     const store=createRelayManualStore(api);await store.run('sync');expect(api.copy).not.toHaveBeenCalled();
     await store.copy('missing');expect(api.copy).not.toHaveBeenCalled();await store.copy('test');expect(api.copy).toHaveBeenCalledWith('test');
   });

@@ -22,7 +22,7 @@ export function createRelayManualStore(api=relayManualApi){
     }
     catch(error){
       if(!(error==='busy' && enqueued))
-        view={...view,status:typeof error==='string'?error:'network',received:[]};
+        view={...view,status:typeof error==='string'?error:'network',received:['stale','notJoined','identity'].includes(String(error))?[]:view.received};
     }
     finally{operation++;busy=false;publish();if(pendingStatus!==undefined&&!disposed)void run('status');}
   }

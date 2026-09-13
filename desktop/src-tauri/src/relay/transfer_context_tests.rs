@@ -187,6 +187,69 @@ fn captured_text_is_encrypted_and_durable_without_network_or_history() {
         2
     );
 }
+
+#[test]
+fn sent_records_are_visible_with_encrypted_storage_and_history_off_keeps_only_pending() {
+    use super::super::manual;
+    use crate::{
+        storage::{relay_journal::SqliteJournal, repositories::SettingsRepository},
+        sync::relay_journal,
+    };
+    let (mut db, vault, local, _, _) = fixture();
+    let context = restore(&db, &vault, &local).unwrap().unwrap();
+    let mut policy = crate::sync::AppSettings::default();
+    manual::enqueue_text(&mut db, &context, &policy, "synthetic outgoing record").unwrap();
+    let pending = manual::view(&db, &context, "network", &policy).unwrap();
+    assert_eq!(pending.received.len(), 1);
+    assert_eq!(pending.received[0].direction, "sent");
+    assert_eq!(pending.received[0].delivery, "pending");
+    assert_eq!(pending.received[0].text, "synthetic outgoing record");
+    let store = SqliteJournal {
+        db: &db,
+        namespace: &context.namespace,
+    };
+    let state = relay_journal::load(&store).unwrap().1;
+    assert_eq!(state.history.len(), 1);
+    assert!(state.latest.is_none());
+    assert!(!serde_json::to_string(&state)
+        .unwrap()
+        .contains("synthetic outgoing record"));
+    // Simulate only the final durable dequeue; transport publication is covered by transfer tests.
+    relay_journal::update(&store, |s| {
+        s.outbox.clear();
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(
+        manual::view(&db, &context, "ready", &policy)
+            .unwrap()
+            .received[0]
+            .delivery,
+        "uploaded"
+    );
+    policy.history_enabled = false;
+    SettingsRepository::new(&db)
+        .save_app_settings(&policy, 2)
+        .unwrap();
+    manual::enqueue_text(&mut db, &context, &policy, "synthetic pending only").unwrap();
+    let view = manual::view(&db, &context, "ready", &policy).unwrap();
+    assert_eq!(view.received.len(), 1);
+    assert_eq!(view.received[0].delivery, "pending");
+    let store = SqliteJournal {
+        db: &db,
+        namespace: &context.namespace,
+    };
+    assert!(relay_journal::load(&store).unwrap().1.history.is_empty());
+    relay_journal::update(&store, |s| {
+        s.outbox.clear();
+        Ok(())
+    })
+    .unwrap();
+    assert!(manual::view(&db, &context, "ready", &policy)
+        .unwrap()
+        .received
+        .is_empty());
+}
 #[test]
 fn approval_and_member_commit_are_atomic_and_retry_is_idempotent() {
     let (mut db, vault, local, owner, now) = fixture();

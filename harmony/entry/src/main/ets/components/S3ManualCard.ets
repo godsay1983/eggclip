@@ -51,12 +51,14 @@ export struct S3ManualCard {
         if(this.view.received.length===0){Text(this.text('empty')).fontSize(13).fontColor(EggClipColors.textSecondary)}
         ForEach(this.view.received,(item:S3ReceivedText)=>{
           Column({space:8}){
+            Text(`${this.text(item.direction==='sent'?'local_sent':'remote_received')} · ${this.text(`record_${item.delivery}`)}`)
+              .fontSize(12).fontColor(EggClipColors.textSecondary)
             Text(item.text.length>1200?`${item.text.slice(0,1200)}…`:item.text).fontSize(14).lineHeight(22).fontColor(EggClipColors.textPrimary)
             Text(new Date(item.createdAt).toLocaleString()).fontSize(11).fontColor(EggClipColors.textSecondary)
             Button(this.text('copy')).height(40).fontSize(13).enabled(!this.busy && this.foreground)
               .fontColor(EggClipColors.textPrimary).backgroundColor(EggClipColors.controlBackground).onClick(()=>this.store?.copy(item.id))
           }.alignItems(HorizontalAlign.Start).width('100%').padding(12).borderRadius(12).backgroundColor(EggClipColors.controlBackground)
-        },(item:S3ReceivedText)=>item.id)
+        },(item:S3ReceivedText)=>`${item.id}:${item.delivery}`)
       }
     }.width('100%').alignItems(HorizontalAlign.Start).padding(16).borderRadius(20).backgroundColor(EggClipColors.cardBackground)
   }

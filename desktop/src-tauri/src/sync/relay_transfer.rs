@@ -112,6 +112,15 @@ impl<S: JournalStore, T: ObjectTransport> RelayTransfer<'_, S, T> {
     }
     // This synchronous local commit never waits for S3. Input retains the existing global itemId/originSeq.
     pub fn enqueue(&self, event: &SealedObject, now: u64) -> Result<()> {
+        self.enqueue_with_history(event, now, 0, 0)
+    }
+    pub fn enqueue_with_history(
+        &self,
+        event: &SealedObject,
+        now: u64,
+        limit: usize,
+        cutoff: u64,
+    ) -> Result<()> {
         let encoded = wire(event)?;
         objects::open_event(
             &encoded,
@@ -130,8 +139,12 @@ impl<S: JournalStore, T: ObjectTransport> RelayTransfer<'_, S, T> {
                     event: encoded.clone(),
                     index: None,
                 });
+                // Keep only the sealed envelope, atomically with the durable outbox.
+                if limit > 0 {
+                    s.history.push(encoded.clone());
+                }
             }
-            Ok(())
+            journal::retain_received(s, limit, cutoff)
         })
     }
     async fn put_exact(&self, path: &str, value: &str, etag: Option<&str>) -> Result<()> {

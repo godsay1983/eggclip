@@ -1,0 +1,54 @@
+import { describe, it, expect, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import ts from 'typescript';
+
+type Header={objectId:string;deviceId:string;createdAt:number;expiresAt:number};
+type Row={id:string;text:string;direction:string;delivery:string};
+type View={pending:number;received:Row[]};
+type Journal={history:string[];latest:string|null;outbox:{event:string}[]};
+const now=Date.now();
+const event=(id:string,deviceId:string,createdAt=now,expiresAt=now+100000)=>JSON.stringify({header:{objectId:id,deviceId,createdAt,expiresAt}});
+
+function fixture(state:Journal){
+  const module:Record<string,unknown>={};
+  const source=readFileSync('../harmony/entry/src/main/ets/services/sync/S3ManualService.ets','utf8');
+  new Function('exports','require',ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText)(module,
+    (path:string)=>path==='./S3Journal'?{loadJournal:async()=>({state})}:path.endsWith('S3ObjectProtocol')?{
+      parseObject:(wire:string)=>JSON.parse(wire),eventText:()=> 'synthetic preview'
+    }:{});
+  const Service=module.S3ManualService as new(context:object,active:()=>boolean)=>{
+    view(native:unknown,status:string,policy:unknown):Promise<View>;
+  };
+  const openEvent=vi.fn(async(_wire:string,_context:unknown)=>({data:{}}));
+  const native={context:{scope:{deviceId:'local',identity:'local-pinned',spaceId:'space',keyVersion:1},
+    peers:[{deviceId:'peer',identity:'peer-pinned'}],rootRef:'reference'},store:{},protocol:{openEvent},check:vi.fn(async()=>{})};
+  return {openEvent,read:(historyEnabled=true,historyLimit=50)=>new Service({},()=>true).view(native,'network',{historyEnabled,historyLimit,retentionDays:7})};
+}
+
+describe('Harmony unified S3 record view',()=>{
+  it('shows both directions with pinned identities and distinguishes pending, uploaded and expired',async()=>{
+    const uploaded=event('uploaded','local'),pending=event('pending','local'),remote=event('remote','peer');
+    const expired=event('expired','local',now-200000,now-1);
+    const f=fixture({history:[uploaded,pending,remote,event('unknown','untrusted')],latest:remote,outbox:[{event:pending},{event:expired}]});
+    const v=await f.read();expect(v.pending).toBe(2);expect(v.received).toHaveLength(4);
+    expect(v.received.find(r=>r.id==='uploaded')).toMatchObject({direction:'sent',delivery:'uploaded',text:'synthetic preview'});
+    expect(v.received.find(r=>r.id==='pending')?.delivery).toBe('pending');
+    expect(v.received.find(r=>r.id==='expired')?.delivery).toBe('expired');
+    expect(v.received.find(r=>r.id==='remote')).toMatchObject({direction:'received',delivery:'received'});
+    for(const [wire,context] of f.openEvent.mock.calls){
+      const h=(JSON.parse(wire) as {header:Header}).header;
+      expect(context).toMatchObject({deviceId:h.deviceId,identity:h.deviceId==='local'?'local-pinned':'peer-pinned'});
+    }
+  });
+  it('hides retained history when disabled but preserves current remote and every pending row',async()=>{
+    const remote=event('remote','peer'),pending=event('pending','local');
+    const state:Journal={history:[event('old','local'),remote],latest:remote,outbox:[{event:pending}]};
+    const f=fixture(state);expect((await f.read(false)).received.map(v=>v.id).sort()).toEqual(['pending','remote']);
+    state.outbox=[];expect((await f.read(false)).received.map(v=>v.id)).toEqual(['remote']);
+  });
+  it('applies history age/limit without hiding expired unsent work',async()=>{
+    const ancient=event('ancient','peer',now-8*86400000),pending=event('expired','local',now-8*86400000,now-1);
+    const f=fixture({history:[ancient,event('one','local',now-10),event('two','local')],latest:ancient,outbox:[{event:pending}]});
+    expect((await f.read(true,1)).received.map(v=>v.id)).toEqual(['two','expired']);
+  });
+});

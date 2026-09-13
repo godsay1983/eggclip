@@ -18,16 +18,16 @@ describe('S3 automatic receive/retry policy',()=>{
     const module:Record<string,unknown>={};let pending=1;
     const native=readFileSync('../harmony/entry/src/main/ets/services/sync/S3ManualService.ets','utf8');
     new Function('exports','require',ts.transpileModule(native,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText)(module,
-      (path:string)=>path.endsWith('S3BootstrapProtocol')?{JoinError}:path==='./S3Journal'?{loadJournal:async()=>({state:{outbox:Array(pending).fill({})}})}:{});
+      (path:string)=>path.endsWith('S3BootstrapProtocol')?{JoinError}:path.endsWith('S3ObjectProtocol')?{parseObject:()=>({header:{objectId:'synthetic-event'}})}:path==='./S3Journal'?{loadJournal:async()=>({state:{outbox:Array(pending).fill({event:'synthetic'})}})}:{});
     const ServiceClass=module.S3ManualService as new(context:object,active:()=>boolean)=>{sync(n:unknown,policy:unknown,uploaded:(pending:number)=>void):Promise<void>};
     const service=new ServiceClass({},()=>true);const progress=vi.fn();let rejectList!:(error:Error)=>void;
     const upload=vi.fn(async()=>false).mockImplementationOnce(async()=>{pending=0;return true;});
     const pass={store:{},check:vi.fn(async()=>{}),service:{uploadOne:upload},
       context:{scope:{config:{prefix:'eggclip/'},spaceId:'synthetic',keyVersion:1},peers:[{deviceId:'peer',identity:'synthetic'}]},
       client:{listPrefix:vi.fn(()=>new Promise<never>((_r,reject)=>rejectList=reject))}};
-    const running=service.sync(pass,{autoReceiveEnabled:true},progress);
+    const running=service.sync(pass,{autoReceiveEnabled:true,historyEnabled:true},progress);
     await vi.waitFor(()=>expect(pass.client.listPrefix).toHaveBeenCalledOnce());
-    expect(progress).toHaveBeenCalledExactlyOnceWith(0);
+    expect(progress).toHaveBeenCalledExactlyOnceWith(0,'synthetic-event',true);
     rejectList(new JoinError('network'));await expect(running).rejects.toMatchObject({code:'network'});
     progress.mockClear();upload.mockRejectedValueOnce(new JoinError('network'));pending=1;
     await expect(service.sync(pass,{autoReceiveEnabled:true},progress)).rejects.toMatchObject({code:'network'});expect(progress).not.toHaveBeenCalled();

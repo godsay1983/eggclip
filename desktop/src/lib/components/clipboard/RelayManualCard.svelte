@@ -30,6 +30,7 @@
   <p class="metadata">{label('pending')}: {$store.view.pending} · {label('received')}: {$store.view.received.length}</p>
   {#each $store.view.received as item (item.id)}
     <article>
+      <p class="metadata">{label(item.direction==='sent'?'localSent':'remoteReceived')} · {label('record_'+item.delivery)}</p>
       <div class="receipt-heading"><time>{new Date(item.createdAt).toLocaleString($effectiveLocale)}</time><button disabled={$store.busy} on:click={()=>store.copy(item.id)}>{label('copy')}</button></div>
       <pre>{item.text.length>1200?item.text.slice(0,1200)+'…':item.text}</pre>
     </article>

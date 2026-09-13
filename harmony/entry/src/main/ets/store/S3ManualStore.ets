@@ -1,6 +1,6 @@
 import { common } from '@kit.AbilityKit';
 import { ClipboardBridgeService } from '../services/clipboard/ClipboardBridgeService';
-import { S3ManualService, S3ManualView, emptyS3ManualView } from '../services/sync/S3ManualService';
+import { S3ManualService, S3ManualView, S3ReceivedText, emptyS3ManualView } from '../services/sync/S3ManualService';
 import { JoinError } from '../services/relay/S3BootstrapProtocol';
 import { settingsChangeStore } from './SettingsChangeStore';
 import { s3TransferChangeStore, S3UploadProgress } from './S3TransferChangeStore';
@@ -14,11 +14,15 @@ export class S3ManualStore {
   private refreshPending:boolean=false;
   private transferStatus:string='';
   private readonly uploadListener=(progress:S3UploadProgress):void=>{
-    if(progress.settingsRevision===settingsChangeStore.revision())this.uploaded(progress.pending);
+    if(progress.settingsRevision===settingsChangeStore.revision())this.uploaded(progress.pending,progress.id,progress.retain);
   };
-  private uploaded(pending:number):void {
+  private uploaded(pending:number,id:string='',retain:boolean=true):void {
     if(this.disposed || !this.active() || !this.view.configured || !Number.isInteger(pending) || pending<0)return;
-    this.view={configured:this.view.configured,status:pending===0?'uploaded':'uploading',pending,received:this.view.received};
+    const records=this.view.received.filter((v:S3ReceivedText)=>retain || v.id!==id).map((v:S3ReceivedText):S3ReceivedText=>{
+      return {id:v.id,text:v.text,createdAt:v.createdAt,deviceId:v.deviceId,direction:v.direction,
+        delivery:v.id===id && v.direction==='sent'?'uploaded':v.delivery};
+    });
+    this.view={configured:this.view.configured,status:pending===0?'uploaded':'uploading',pending,received:records};
     this.publish();
   }
   private readonly transferListener=(status:string):void=>{
@@ -44,7 +48,7 @@ export class S3ManualStore {
   async run(action:string):Promise<void>{
     if(this.busy || this.disposed)return;this.busy=true;this.publish();
     const revision=this.revision;
-    const uploaded=(pending:number):void=>{if(revision===this.revision)this.uploaded(pending);};
+    const uploaded=(pending:number,id:string,retain:boolean):void=>{if(revision===this.revision)this.uploaded(pending,id,retain);};
     let enqueued=false;
     try{
       let text='';
@@ -69,7 +73,7 @@ export class S3ManualStore {
       // A background pass is already draining the durable queue; enqueue succeeded.
       if(status==='busy' && enqueued)return;
       if(status==='stale' || status==='notJoined' || status==='identity')this.view=emptyS3ManualView(status);
-      else this.view={configured:this.view.configured,status,pending:this.view.pending,received:[]};
+      else this.view={configured:this.view.configured,status,pending:this.view.pending,received:this.view.received};
     }
     finally{
       this.busy=false;this.publish();

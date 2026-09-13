@@ -33,9 +33,19 @@ function fixture(){
     refresh():void;run(action:string):Promise<void>;dispose():void;
   };
   const store=new Store({},()=>state.active,(v,busy)=>snapshots.push({view:v,busy}));
-  return {bus,transferBus:transferBus as {publish(status:string):void;uploaded(progress:{pending:number;settingsRevision:number}):void},service,clipboard,state,snapshots,store,last:()=>snapshots.at(-1)!};
+  return {bus,transferBus:transferBus as {publish(status:string):void;uploaded(progress:{pending:number;settingsRevision:number;id?:string;retain?:boolean}):void},service,clipboard,state,snapshots,store,last:()=>snapshots.at(-1)!};
 }
 describe('Harmony S3 enrollment readiness refresh',()=>{
+  it('updates only the committed sent item, and removes it when history is off',async()=>{
+    const f=fixture();const row=(id:string)=>({id,text:'synthetic',createdAt:1,deviceId:'local',direction:'sent',delivery:'pending'});
+    f.service.mockResolvedValueOnce({...view(),pending:2,received:[row('a'),row('b')]});await f.store.run('status');
+    f.transferBus.uploaded({pending:1,settingsRevision:0,id:'a',retain:true});
+    expect(f.last().view.received).toEqual([{...row('a'),delivery:'uploaded'},row('b')]);
+    f.transferBus.uploaded({pending:0,settingsRevision:0,id:'b',retain:false});
+    expect(f.last().view.received).toEqual([{...row('a'),delivery:'uploaded'}]);
+    f.service.mockRejectedValueOnce(new JoinError('network'));await f.store.run('sync');
+    expect(f.last().view.received).toHaveLength(1);
+  });
   it('shows confirmed upload count while the same manual pass still awaits receiving',async()=>{
     const f=fixture();let release!:(v:View)=>void;
     f.service.mockResolvedValueOnce({...view(true,'queued'),pending:1});

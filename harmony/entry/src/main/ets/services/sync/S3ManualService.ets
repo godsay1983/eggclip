@@ -12,7 +12,8 @@ import { Journal, loadJournal, updateJournal, retainReceived } from './S3Journal
 import { S3SettingsRdbRepository } from '../../data/repositories/S3SettingsRdbRepository';
 import { decodeRelaySettings } from '../relay/S3SettingsService';
 
-export interface S3ReceivedText { id:string; text:string; createdAt:number; deviceId:string; }
+// Keep the existing bridge field name; entries now include both directions.
+export interface S3ReceivedText { id:string; text:string; createdAt:number; deviceId:string; direction:string; delivery:string; }
 export interface S3ManualView { configured:boolean; status:string; pending:number; received:S3ReceivedText[]; }
 export function emptyS3ManualView(status:string='ready'):S3ManualView{return {configured:false,status,pending:0,received:[]};}
 
@@ -21,14 +22,14 @@ export class S3ManualService {
   private static syncing:boolean=false;
   private context:common.Context;private active:()=>boolean;
   constructor(context:common.Context,active:()=>boolean){this.context=context;this.active=active;}
-  async run(action:string,text:string='',uploaded:(pending:number)=>void=(_pending:number)=>{}):Promise<S3ManualView>{
+  async run(action:string,text:string='',uploaded:(pending:number,id:string,retain:boolean)=>void=()=>{}):Promise<S3ManualView>{
     if(action!=='status' && action!=='send' && action!=='sync')throw new JoinError('invalid');
     if(action!=='sync')return this.perform(action,text);
     if(S3ManualService.syncing)throw new JoinError('busy');
     S3ManualService.syncing=true;
     try{return await this.perform(action,text,uploaded);}finally{S3ManualService.syncing=false;}
   }
-  private async perform(action:string,text:string,uploaded:(pending:number)=>void=(_pending:number)=>{}):Promise<S3ManualView>{
+  private async perform(action:string,text:string,uploaded:(pending:number,id:string,retain:boolean)=>void=()=>{}):Promise<S3ManualView>{
     if(!this.active())throw new JoinError('stale');
     const relay=decodeRelaySettings(await new S3SettingsRdbRepository(this.context).read());
     if(relay.config===null)return emptyS3ManualView('notJoined');
@@ -59,7 +60,8 @@ export class S3ManualService {
       const event=await native.protocol.sealEvent({relayVersion:1,kind:'event',spaceId:scope.spaceId,keyVersion:scope.keyVersion,
         deviceId:scope.deviceId,objectId:util.generateRandomUUID(false),revision:seq,createdAt:now,expiresAt:now+86400000},
         text,0,native.context.rootRef,native.context.identityRef);
-      await native.service.enqueue(event,now);
+      await native.service.enqueue(event,now,policy.historyEnabled?policy.historyLimit:0,
+        policy.retentionDays>0?now-policy.retentionDays*86400000:0);
       return this.view(native,'queued',policy);
     }
     let status='ready';
@@ -69,14 +71,16 @@ export class S3ManualService {
     }
     return this.view(native,status,policy);
   }
-  private async sync(n:NativeTransfer,policy:AppSettings,uploaded:(pending:number)=>void):Promise<void>{
+  private async sync(n:NativeTransfer,policy:AppSettings,uploaded:(pending:number,id:string,retain:boolean)=>void):Promise<void>{
     for(let i=0;i<8;i++){
+      const task=(await loadJournal(n.store)).state.outbox[0];
       if(!await n.service.uploadOne(Date.now()))break;
       // Report durable outbox state immediately, before downstream GET/LIST/ACK.
       // A PUT alone is not enough: uploadOne also confirms the index and local commit.
       const pending=(await loadJournal(n.store)).state.outbox.length;
       await n.check();
-      try{uploaded(pending);}catch(_){/* A detached view cannot fail a committed upload. */}
+      const id=task===undefined?'':parseObject(task.event).header.objectId;
+      try{uploaded(pending,id,policy.historyEnabled);}catch(_){/* A detached view cannot fail a committed upload. */}
     }
     if(!policy.autoReceiveEnabled)return;
     for(const peer of n.context.peers){
@@ -104,17 +108,27 @@ export class S3ManualService {
     const state=(await loadJournal(n.store)).state;
     const wires=policy.historyEnabled?state.history.slice():[];
     if(state.latest!==null && !wires.includes(state.latest))wires.push(state.latest);
+    for(const task of state.outbox){if(!wires.includes(task.event))wires.push(task.event);}
     const received:S3ReceivedText[]=[];
     for(const wire of wires){
       const h=parseObject(wire).header;
-      if(policy.retentionDays>0 && h.createdAt+policy.retentionDays*86400000<=Date.now())continue;
-      const peer=n.context.peers.find((p)=>p.deviceId===h.deviceId);if(peer===undefined)continue;
+      const pending=state.outbox.some((t)=>t.event===wire);
+      if(!pending && policy.retentionDays>0 && h.createdAt+policy.retentionDays*86400000<=Date.now())continue;
+      const sent=h.deviceId===n.context.scope.deviceId;
+      const peer=n.context.peers.find((p)=>p.deviceId===h.deviceId);
+      if(!sent && peer===undefined)continue;
+      const identity=sent?n.context.scope.identity:peer!.identity;
       const opened=await n.protocol.openEvent(wire,{kind:'event',spaceId:n.context.scope.spaceId,keyVersion:n.context.scope.keyVersion,
-        deviceId:peer.deviceId,objectId:h.objectId,identity:peer.identity},n.context.rootRef,Math.min(Date.now(),h.expiresAt-1));
-      received.push({id:h.objectId,text:eventText(opened.data),createdAt:h.createdAt,deviceId:h.deviceId});
+        deviceId:h.deviceId,objectId:h.objectId,identity},n.context.rootRef,Math.min(Date.now(),h.expiresAt-1));
+      received.push({id:h.objectId,text:eventText(opened.data),createdAt:h.createdAt,deviceId:h.deviceId,
+        direction:sent?'sent':'received',delivery:!sent?'received':pending?(h.expiresAt<=Date.now()?'expired':'pending'):'uploaded'});
     }
     received.sort((a:S3ReceivedText,b:S3ReceivedText)=>b.createdAt-a.createdAt || b.deviceId.localeCompare(a.deviceId) || b.id.localeCompare(a.id));
     await n.check();
-    return {configured:true,status,pending:state.outbox.length,received:received.slice(0,policy.historyEnabled?Math.max(1,policy.historyLimit):1)};
+    let retained=0;const limit=policy.historyEnabled?Math.max(1,policy.historyLimit):1;
+    return {configured:true,status,pending:state.outbox.length,received:received.filter((v:S3ReceivedText)=>{
+      if(v.delivery==='pending' || v.delivery==='expired')return true;
+      retained++;return retained<=limit;
+    })};
   }
 }

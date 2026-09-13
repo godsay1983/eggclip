@@ -13,8 +13,8 @@ export class S3PollingRuntime {
     this.runner=new S3PollingRunner(async(active:()=>boolean):Promise<S3PollResult>=>{
       const revision=settingsChangeStore.revision();
       try {
-        const view=await new S3ManualService(context,active).run('sync','',(pending:number):void=>{
-          if(active() && revision===settingsChangeStore.revision())s3TransferChangeStore.uploaded({pending,settingsRevision:revision});
+        const view=await new S3ManualService(context,active).run('sync','',(pending:number,id:string,retain:boolean):void=>{
+          if(active() && revision===settingsChangeStore.revision())s3TransferChangeStore.uploaded({pending,settingsRevision:revision,id,retain});
         });
         return {status:view.status,fingerprint:`${view.status}:${view.pending}:${view.received.map((v)=>v.id).join(',')}`};
       }catch(e){const status=e instanceof JoinError?e.code:'network';return {status,fingerprint:status};}

@@ -153,7 +153,7 @@ describe('S3-05 actual ArkTS / Rust / independent Node shared objects',()=>{
 });
 
 type Transfer = {
-  enqueue(v:Sealed,now:number):Promise<void>;uploadOne(now:number):Promise<boolean>;
+  enqueue(v:Sealed,now:number,limit?:number,cutoff?:number):Promise<void>;uploadOne(now:number):Promise<boolean>;
   receivePage(device:string,identity:string,page:number,now:number,history:number):Promise<number>;
   flushAck(now:number):Promise<boolean>;receiveAck(device:string,identity:string,now:number):Promise<boolean>;
 };
@@ -264,6 +264,22 @@ describe('actual ArkTS durable transfer closure',()=>{
     await expect(a.uploadOne(now)).rejects.toThrow('network');const staged=s.state().outbox[0].index!.wire;
     net.put=put;const restarted=transfer(s,net);await restarted.uploadOne(now);
     expect(net.values.get(core.objectPath(JSON.parse(staged).header))?.wire).toBe(staged);expect(s.state().outbox).toHaveLength(0);
+  });
+  it('archives encrypted sends atomically, keeps them after upload, and honors retention without losing pending work',async()=>{
+    const net=new ObjectMemory(),s=new JournalMemory(),a=transfer(s,net);
+    await a.enqueue(vector.event,now,1);
+    expect(s.state().history).toEqual([wire(vector.event)]);expect(s.state().latest).toBeNull();
+    expect(s.value).not.toContain(vector.text);
+    net.offline=true;await expect(a.uploadOne(now)).rejects.toThrow('network');
+    expect(s.state().history).toHaveLength(1);expect(s.state().outbox).toHaveLength(1);
+    net.offline=false;await transfer(s,net).uploadOne(now);
+    expect(s.state().outbox).toHaveLength(0);expect(s.state().history).toHaveLength(1);
+    const second=await p.sealEvent({...vector.event.header,revision:3,objectId:'55555555-5555-4555-8555-555555555555'},'second',0,root,id);
+    await a.enqueue(second,now,0);
+    expect(s.state().history).toHaveLength(0);expect(s.state().outbox).toHaveLength(1);
+    await a.uploadOne(now);expect(s.state().history).toHaveLength(0);
+    const failed=new JournalMemory();failed.fail=true;
+    await expect(transfer(failed,net).enqueue(vector.event,now,50)).rejects.toThrow('storage');expect(failed.value).toBeNull();
   });
   it('does not advance receive checkpoint or ACK on unavailable event or storage failure',async()=>{
     const net=new ObjectMemory(),sa=new JournalMemory(),sb=new JournalMemory();const a=transfer(sa,net),b=transfer(sb,net,true);

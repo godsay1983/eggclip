@@ -107,7 +107,9 @@ async fn encrypted_outbox_to_history_disabled_receiver_and_signed_ack() {
         root: &[7; 32],
         identity: &ib,
     };
-    a.enqueue(&event(1, &ia), NOW).unwrap();
+    a.enqueue_with_history(&event(1, &ia), NOW, 50, 0).unwrap();
+    assert_eq!(journal::load(&sa).unwrap().1.history.len(), 1);
+    assert!(journal::load(&sa).unwrap().1.latest.is_none());
     assert!(!sa
         .read()
         .unwrap()
@@ -116,7 +118,10 @@ async fn encrypted_outbox_to_history_disabled_receiver_and_signed_ack() {
     net.lose_response.set(true);
     assert_eq!(a.upload_one(NOW).await.unwrap_err(), "network");
     assert_eq!(journal::load(&sa).unwrap().1.outbox.len(), 1);
+    assert_eq!(journal::load(&sa).unwrap().1.history.len(), 1);
     a.upload_one(NOW).await.unwrap();
+    assert!(journal::load(&sa).unwrap().1.outbox.is_empty());
+    assert_eq!(journal::load(&sa).unwrap().1.history.len(), 1);
     assert!(journal::load(&sa).unwrap().1.receipts.is_empty());
     assert_eq!(
         b.receive_page(A, ia.public_key(), 0, NOW, 0).await.unwrap(),

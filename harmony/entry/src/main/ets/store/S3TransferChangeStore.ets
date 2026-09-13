@@ -1,5 +1,5 @@
 export type S3TransferListener=(status:string)=>void;
-export interface S3UploadProgress {pending:number;settingsRevision:number;}
+export interface S3UploadProgress {pending:number;settingsRevision:number;id?:string;retain?:boolean;}
 export type S3UploadListener=(progress:S3UploadProgress)=>void;
 class S3TransferChangeStore {
   private listeners:S3TransferListener[]=[];
