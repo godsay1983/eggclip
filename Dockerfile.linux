@@ -3,7 +3,7 @@
 FROM ubuntu:22.04 AS builder
 
 ARG DEBIAN_FRONTEND=noninteractive
-ARG NODE_VERSION=22.14.0
+ARG NODE_VERSION=24.21.0
 ARG RUST_VERSION=1.93.1
 
 ENV APPIMAGE_EXTRACT_AND_RUN=1 \
@@ -36,7 +36,7 @@ RUN curl --fail --location --silent --show-error \
     && tar --extract --xz --file /tmp/node.tar.xz --directory /usr/local --strip-components=1 \
     && rm /tmp/node.tar.xz \
     && corepack enable \
-    && corepack prepare pnpm@11.3.0 --activate
+    && corepack prepare pnpm@12.4.1 --activate
 
 RUN curl --proto '=https' --tlsv1.2 --fail --silent --show-error \
         https://sh.rustup.rs \
