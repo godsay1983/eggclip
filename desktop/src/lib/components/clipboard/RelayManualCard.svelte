@@ -3,16 +3,19 @@
   import { effectiveLocale } from '$lib/i18n';
   import { relayManualText } from '$lib/i18n/relay-manual';
   import { createRelayManualStore } from '$lib/stores/relay-manual';
-  import { listenRelayUpdates } from '$lib/api/relay-manual';
+  import { listenRelayUpdates,listenRelayUploads } from '$lib/api/relay-manual';
   const store=createRelayManualStore();
   $: label=(key:string)=>relayManualText($effectiveLocale,key);
   onMount(()=>{
-    let disposed=false;let off:(()=>void)|undefined;
+    let disposed=false;let off:(()=>void)|undefined;let offUploads:(()=>void)|undefined;
+    void listenRelayUploads(()=>{void store.uploaded();}).then(unlisten=>{
+      if(disposed)unlisten();else offUploads=unlisten;
+    }).catch(()=>{});
     void listenRelayUpdates(status=>store.background(status)).then(unlisten=>{
       if(disposed)unlisten();else off=unlisten;
     }).catch(()=>{});
     void store.run('status');
-    return ()=>{disposed=true;off?.();store.dispose();};
+    return ()=>{disposed=true;off?.();offUploads?.();store.dispose();};
   });
 </script>
 <details class="relay-manual">

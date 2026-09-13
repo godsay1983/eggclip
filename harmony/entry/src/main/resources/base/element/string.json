@@ -1,5 +1,7 @@
 {
   "string": [
+    {"name":"relay_manual_uploading","value":"Upload confirmed; remaining items are being sent…"},
+    {"name":"relay_manual_uploaded","value":"Uploaded to S3. Checking received items… This is not a peer delivery receipt."},
     {"name":"relay_manual_crypto","value":"Cannot compute the S3 request signature. Queued items are retained; update the app and retry."},
     {"name":"relay_manual_unauthorized","value":"S3 rejected the request. Check credentials, permissions and device time. Queued items are retained."},
     {"name":"relay_manual_timeout","value":"S3 request timed out. Queued items are retained and will be retried."},

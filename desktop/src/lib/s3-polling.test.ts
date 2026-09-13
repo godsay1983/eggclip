@@ -13,6 +13,27 @@ const ok=(fingerprint='one'):Result=>({status:'synced',fingerprint});
 afterEach(()=>vi.useRealTimers());
 
 describe('S3 automatic receive/retry policy',()=>{
+  it('reports durable outbox progress before LIST/ACK, never after a failed upload',async()=>{
+    class JoinError extends Error {constructor(readonly code:string){super(code);}}
+    const module:Record<string,unknown>={};let pending=1;
+    const native=readFileSync('../harmony/entry/src/main/ets/services/sync/S3ManualService.ets','utf8');
+    new Function('exports','require',ts.transpileModule(native,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText)(module,
+      (path:string)=>path.endsWith('S3BootstrapProtocol')?{JoinError}:path==='./S3Journal'?{loadJournal:async()=>({state:{outbox:Array(pending).fill({})}})}:{});
+    const ServiceClass=module.S3ManualService as new(context:object,active:()=>boolean)=>{sync(n:unknown,policy:unknown,uploaded:(pending:number)=>void):Promise<void>};
+    const service=new ServiceClass({},()=>true);const progress=vi.fn();let rejectList!:(error:Error)=>void;
+    const upload=vi.fn(async()=>false).mockImplementationOnce(async()=>{pending=0;return true;});
+    const pass={store:{},check:vi.fn(async()=>{}),service:{uploadOne:upload},
+      context:{scope:{config:{prefix:'eggclip/'},spaceId:'synthetic',keyVersion:1},peers:[{deviceId:'peer',identity:'synthetic'}]},
+      client:{listPrefix:vi.fn(()=>new Promise<never>((_r,reject)=>rejectList=reject))}};
+    const running=service.sync(pass,{autoReceiveEnabled:true},progress);
+    await vi.waitFor(()=>expect(pass.client.listPrefix).toHaveBeenCalledOnce());
+    expect(progress).toHaveBeenCalledExactlyOnceWith(0);
+    rejectList(new JoinError('network'));await expect(running).rejects.toMatchObject({code:'network'});
+    progress.mockClear();upload.mockRejectedValueOnce(new JoinError('network'));pending=1;
+    await expect(service.sync(pass,{autoReceiveEnabled:true},progress)).rejects.toMatchObject({code:'network'});expect(progress).not.toHaveBeenCalled();
+    upload.mockResolvedValueOnce(true);pass.check.mockRejectedValueOnce(new JoinError('stale'));
+    await expect(service.sync(pass,{autoReceiveEnabled:true},progress)).rejects.toMatchObject({code:'stale'});expect(progress).not.toHaveBeenCalled();
+  });
   it('matches the same vectors as Rust for idle slowdown, jitter and capped backoff',()=>{
     const vectors=JSON.parse(readFileSync('../protocol/test-vectors/s3/polling.json','utf8')) as {status:string;changed:boolean;jitter:number;delay:number}[][];
     for(const steps of vectors){const policy=new Policy();for(const step of steps)expect(policy.delay(step.status,step.changed,step.jitter)).toBe(step.delay);}

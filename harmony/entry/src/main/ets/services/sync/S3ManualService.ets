@@ -21,14 +21,14 @@ export class S3ManualService {
   private static syncing:boolean=false;
   private context:common.Context;private active:()=>boolean;
   constructor(context:common.Context,active:()=>boolean){this.context=context;this.active=active;}
-  async run(action:string,text:string=''):Promise<S3ManualView>{
+  async run(action:string,text:string='',uploaded:(pending:number)=>void=(_pending:number)=>{}):Promise<S3ManualView>{
     if(action!=='status' && action!=='send' && action!=='sync')throw new JoinError('invalid');
     if(action!=='sync')return this.perform(action,text);
     if(S3ManualService.syncing)throw new JoinError('busy');
     S3ManualService.syncing=true;
-    try{return await this.perform(action,text);}finally{S3ManualService.syncing=false;}
+    try{return await this.perform(action,text,uploaded);}finally{S3ManualService.syncing=false;}
   }
-  private async perform(action:string,text:string):Promise<S3ManualView>{
+  private async perform(action:string,text:string,uploaded:(pending:number)=>void=(_pending:number)=>{}):Promise<S3ManualView>{
     if(!this.active())throw new JoinError('stale');
     const relay=decodeRelaySettings(await new S3SettingsRdbRepository(this.context).read());
     if(relay.config===null)return emptyS3ManualView('notJoined');
@@ -64,13 +64,20 @@ export class S3ManualService {
     }
     let status='ready';
     if(action==='sync'){
-      try{await this.sync(native,policy);status='synced';}
+      try{await this.sync(native,policy,uploaded);status='synced';}
       catch(e){if(e instanceof JoinError && e.code==='stale')throw e;status=e instanceof JoinError || e instanceof S3Error?e.code:'network';}
     }
     return this.view(native,status,policy);
   }
-  private async sync(n:NativeTransfer,policy:AppSettings):Promise<void>{
-    for(let i=0;i<8;i++){if(!await n.service.uploadOne(Date.now()))break;}
+  private async sync(n:NativeTransfer,policy:AppSettings,uploaded:(pending:number)=>void):Promise<void>{
+    for(let i=0;i<8;i++){
+      if(!await n.service.uploadOne(Date.now()))break;
+      // Report durable outbox state immediately, before downstream GET/LIST/ACK.
+      // A PUT alone is not enough: uploadOne also confirms the index and local commit.
+      const pending=(await loadJournal(n.store)).state.outbox.length;
+      await n.check();
+      try{uploaded(pending);}catch(_){/* A detached view cannot fail a committed upload. */}
+    }
     if(!policy.autoReceiveEnabled)return;
     for(const peer of n.context.peers){
       const scope=n.context.scope;

@@ -5,6 +5,23 @@ import type { RelayManualView } from './api/relay-manual';
 
 const view=(status='ready'):RelayManualView=>({configured:true,status,pending:0,received:[]});
 describe('explicit S3 application controls',()=>{
+  it('refreshes a committed count without waiting for a slow receive pass and preserves it on later failure',async()=>{
+    let finish!:(value:RelayManualView)=>void;
+    const api={run:vi.fn(async(action:string)=>{
+      if(action==='send')return {...view('queued'),pending:1};
+      if(action==='sync')return new Promise<RelayManualView>(resolve=>finish=resolve);
+      return view();
+    }),copy:vi.fn(async()=>{})};
+    const store=createRelayManualStore(api);const sending=store.run('send');
+    await vi.waitFor(()=>expect(api.run).toHaveBeenCalledWith('sync'));
+    await store.uploaded();expect(get(store).busy).toBe(true);expect(get(store).view.pending).toBe(0);expect(get(store).view.status).toBe('uploaded');
+    finish(view('network'));await sending;expect(get(store).view.pending).toBe(0);expect(get(store).view.status).toBe('network');
+  });
+  it('never guesses a successful count after a failed progress read or a late disposed notification',async()=>{
+    const api={run:vi.fn(async()=>({...view(),pending:2})),copy:vi.fn(async()=>{})};const store=createRelayManualStore(api);
+    await store.run('status');api.run.mockRejectedValueOnce('stale');await store.uploaded();expect(get(store).view.pending).toBe(2);
+    store.dispose();await store.uploaded();expect(api.run).toHaveBeenCalledTimes(2);
+  });
   it('refreshes on native updates without network or clipboard access, and unsubscribes safely',async()=>{
     const api={run:vi.fn(async()=>view()),copy:vi.fn(async()=>{})};const store=createRelayManualStore(api);
     store.background('synced');await vi.waitFor(()=>expect(get(store).busy).toBe(false));

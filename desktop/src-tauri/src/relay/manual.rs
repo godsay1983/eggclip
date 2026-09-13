@@ -19,7 +19,7 @@ use crate::{
 };
 use rusqlite::Connection;
 use serde::Serialize;
-use tauri::AppHandle;
+use tauri::{AppHandle, Emitter};
 static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[derive(Default, Serialize)]
@@ -256,6 +256,9 @@ async fn run(app: &AppHandle, action: &str) -> JoinResult<ManualView> {
             if !transfer.upload_one(now()?).await? {
                 break;
             }
+            // Only signal after index publication and durable local dequeue.
+            // The view reads current guarded counts; no content or stale count crosses the event bus.
+            let _ = app.emit("s3-relay-upload-progress", ());
         }
         if policy.auto_receive_enabled {
             for peer in &context.peers {

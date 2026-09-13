@@ -1,5 +1,7 @@
 {
   "string": [
+    {"name":"relay_manual_uploading","value":"上传已确认，继续发送剩余内容…"},
+    {"name":"relay_manual_uploaded","value":"已上传到 S3，正在检查接收内容；不代表对端已接收。"},
     {"name":"relay_manual_crypto","value":"无法计算 S3 请求签名。待上传内容已保留，请更新应用后重试。"},
     {"name":"relay_manual_unauthorized","value":"S3 拒绝请求，请检查凭据、权限和设备时间。待上传内容已保留。"},
     {"name":"relay_manual_timeout","value":"S3 请求超时，待上传内容已保留，将自动重试。"},

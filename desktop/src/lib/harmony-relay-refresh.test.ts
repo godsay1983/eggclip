@@ -21,7 +21,7 @@ function busFixture(){
 const settle=async()=>{for(let i=0;i<15;i++)await Promise.resolve();};
 
 function fixture(){
-  const bus=busFixture(),transferBus=load('store/S3TransferChangeStore',{}).s3TransferChangeStore,service=vi.fn(async(_action:string,_text?:string)=>view()),clipboard=vi.fn(async()=>({ok:true,text:'synthetic'}));
+  const bus=busFixture(),transferBus=load('store/S3TransferChangeStore',{}).s3TransferChangeStore,service=vi.fn(async(_action:string,_text?:string,_uploaded?:(pending:number)=>void)=>view()),clipboard=vi.fn(async()=>({ok:true,text:'synthetic'}));
   const state={active:true};const snapshots:{view:View;busy:boolean}[]=[];
   const sdk=load('store/S3ManualStore',{
     '../services/sync/S3ManualService':{S3ManualService:class{run=service;},emptyS3ManualView:(status='ready')=>view(false,status)},
@@ -33,9 +33,28 @@ function fixture(){
     refresh():void;run(action:string):Promise<void>;dispose():void;
   };
   const store=new Store({},()=>state.active,(v,busy)=>snapshots.push({view:v,busy}));
-  return {bus,transferBus:transferBus as {publish(status:string):void},service,clipboard,state,snapshots,store,last:()=>snapshots.at(-1)!};
+  return {bus,transferBus:transferBus as {publish(status:string):void;uploaded(progress:{pending:number;settingsRevision:number}):void},service,clipboard,state,snapshots,store,last:()=>snapshots.at(-1)!};
 }
 describe('Harmony S3 enrollment readiness refresh',()=>{
+  it('shows confirmed upload count while the same manual pass still awaits receiving',async()=>{
+    const f=fixture();let release!:(v:View)=>void;
+    f.service.mockResolvedValueOnce({...view(true,'queued'),pending:1});
+    f.service.mockImplementationOnce(async(_action,_text,uploaded)=>{
+      uploaded?.(0);return new Promise<View>(r=>release=r);
+    });
+    const sending=f.store.run('send');await settle();
+    expect(f.last().view.pending).toBe(0);expect(f.last().view.status).toBe('uploaded');expect(f.last().busy).toBe(true);
+    release(view(true,'synced'));await sending;expect(f.last().busy).toBe(false);
+  });
+  it('accepts background upload progress without a status read but rejects old settings or detached views',async()=>{
+    const f=fixture();await f.store.run('status');
+    f.transferBus.uploaded({pending:2,settingsRevision:0});expect(f.last().view.pending).toBe(2);
+    expect(f.last().view.status).toBe('uploading');expect(f.service).toHaveBeenCalledOnce();
+    f.bus.publish();await settle();const current=f.last().view.pending;
+    f.transferBus.uploaded({pending:99,settingsRevision:0});expect(f.last().view.pending).toBe(current);
+    f.state.active=false;f.transferBus.uploaded({pending:99,settingsRevision:1});expect(f.last().view.pending).toBe(current);
+    f.store.dispose();const length=f.snapshots.length;f.transferBus.uploaded({pending:0,settingsRevision:1});expect(f.snapshots).toHaveLength(length);
+  });
   it('refreshes the mounted view after automatic receive without reading clipboard or starting another sync',async()=>{
     const f=fixture();f.transferBus.publish('synced');await settle();
     expect(f.service.mock.calls.map(c=>c[0])).toEqual(['status']);expect(f.last().view.status).toBe('synced');
