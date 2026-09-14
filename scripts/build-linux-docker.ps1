@@ -75,9 +75,9 @@ $checksumLines = $packages |
     "$($hash.Hash.ToLowerInvariant())  $($_.Name)"
   }
 $checksumPath = Join-Path $outputDirectory 'SHA256SUMS.txt'
-[System.IO.File]::WriteAllLines(
+[System.IO.File]::WriteAllText(
   $checksumPath,
-  $checksumLines,
+  (($checksumLines -join "`n") + "`n"),
   [System.Text.UTF8Encoding]::new($false)
 )
 
