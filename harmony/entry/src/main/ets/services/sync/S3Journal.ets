@@ -8,6 +8,7 @@ export interface Revision { path:string;revision:number; }
 export interface Journal {
   version:number;outbox:Outgoing[];seen:Seen[];latest:string|null;history:string[];
   checkpoints:ObjectCheckpoint[];revisions:Revision[];acknowledgements:Publication[];publishedSeq:number;receipts:string[];
+  expiredEvents?:string[];
 }
 export interface JournalSnapshot { raw:string|null;state:Journal; }
 function empty():Journal { return { version:1,outbox:[],seen:[],latest:null,history:[],checkpoints:[],revisions:[],acknowledgements:[],publishedSeq:0,receipts:[] }; }
@@ -16,6 +17,8 @@ function validate(s:Journal):void {
   if (!Number.isSafeInteger(s.publishedSeq) || s.publishedSeq<0 || (s.latest!==null && typeof s.latest!=='string')) throw new JoinError('storage');
   if (!Array.isArray(s.outbox) || !Array.isArray(s.seen) || !Array.isArray(s.history) || !Array.isArray(s.checkpoints) || !Array.isArray(s.revisions) || !Array.isArray(s.acknowledgements) || !Array.isArray(s.receipts)) throw new JoinError('storage');
   if (s.outbox.length>64 || s.seen.length>2048 || s.history.length>100 || s.checkpoints.length>256 || s.revisions.length>256 || s.acknowledgements.length>64 || s.receipts.length>100) throw new JoinError('capacity');
+  if(s.expiredEvents!==undefined && (!Array.isArray(s.expiredEvents) || s.expiredEvents.length>100 ||
+    s.expiredEvents.some((id:string)=>typeof id!=='string')))throw new JoinError('storage');
 }
 export async function loadJournal(store:JournalStore):Promise<JournalSnapshot> {
   const raw=await store.read(); let state:Journal=empty();
@@ -51,6 +54,8 @@ function compareEvents(a:string,b:string):number {
 export function retainReceived(s:Journal,limit:number,cutoff:number):void {
   s.history=s.history.filter((wire:string)=>parseObject(wire).header.createdAt>=cutoff);
   s.history.sort(compareEvents);s.history=s.history.slice(Math.max(0,s.history.length-limit));
+  const retained=s.history.map((wire:string)=>parseObject(wire).header.objectId);
+  if(s.expiredEvents!==undefined)s.expiredEvents=s.expiredEvents.filter((id:string)=>retained.includes(id));
   if(s.latest!==null && parseObject(s.latest).header.createdAt<cutoff)s.latest=null;
 }
 export function recordReceived(s:Journal,wire:string,limit:number):void {

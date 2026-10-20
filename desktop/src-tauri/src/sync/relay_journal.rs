@@ -23,6 +23,12 @@ pub fn retain_received(s: &mut Journal, limit: usize, cutoff: u64) -> Result<()>
         .skip(skip)
         .map(|(_, wire)| wire)
         .collect();
+    let retained_ids: Vec<String> = s
+        .history
+        .iter()
+        .map(|wire| objects::parse_object(wire).map(|v| v.header.object_id))
+        .collect::<Result<_>>()?;
+    s.expired_events.retain(|id| retained_ids.contains(id));
     if let Some(latest) = &s.latest {
         if event_order(latest)?.0 < cutoff {
             s.latest = None;
@@ -88,6 +94,9 @@ pub struct Journal {
     pub acknowledgements: Vec<Publication>,
     pub published_seq: u64,
     pub receipts: Vec<String>,
+    // Local terminal outcomes only; old journals migrate on their next CAS write.
+    #[serde(default)]
+    pub expired_events: Vec<String>,
 }
 impl Default for Journal {
     fn default() -> Self {
@@ -102,6 +111,7 @@ impl Default for Journal {
             acknowledgements: vec![],
             published_seq: 0,
             receipts: vec![],
+            expired_events: vec![],
         }
     }
 }
@@ -130,6 +140,7 @@ fn validate(s: &Journal) -> Result<()> {
         || s.revisions.len() > 256
         || s.acknowledgements.len() > 64
         || s.receipts.len() > 100
+        || s.expired_events.len() > 100
     {
         return Err("capacity");
     }

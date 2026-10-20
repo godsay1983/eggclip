@@ -126,6 +126,7 @@ impl<S: JournalStore, T: ObjectTransport> RelayTransfer<'_, S, T> {
         limit: usize,
         cutoff: u64,
     ) -> Result<()> {
+        self.retire_expired(now)?;
         let encoded = wire(event)?;
         objects::open_event(
             &encoded,
@@ -170,7 +171,37 @@ impl<S: JournalStore, T: ObjectTransport> RelayTransfer<'_, S, T> {
             Err(e) => Err(e),
         }
     }
+    pub fn retire_expired(&self, now: u64) -> Result<()> {
+        journal::update(self.store, |s| {
+            let mut remaining = vec![];
+            for task in &s.outbox {
+                let h = objects::parse_object(&task.event)?.header;
+                if h.expires_at > now {
+                    remaining.push(task.clone());
+                    continue;
+                }
+                // Authenticate local terminal state without granting expired delivery privileges.
+                objects::open_event(
+                    &task.event,
+                    &self.context(
+                        "event",
+                        self.device_id,
+                        &h.object_id,
+                        self.identity.public_key(),
+                    ),
+                    self.root,
+                    h.expires_at - 1,
+                )?;
+                if s.history.contains(&task.event) && !s.expired_events.contains(&h.object_id) {
+                    s.expired_events.push(h.object_id);
+                }
+            }
+            s.outbox = remaining;
+            Ok(())
+        })
+    }
     pub async fn upload_one(&self, now: u64) -> Result<bool> {
+        self.retire_expired(now)?;
         let Some(task) = journal::load(self.store)?.1.outbox.first().cloned() else {
             return Ok(false);
         };
@@ -463,6 +494,31 @@ impl<S: JournalStore, T: ObjectTransport> RelayTransfer<'_, S, T> {
         })
     }
     pub async fn flush_ack(&self, now: u64) -> Result<bool> {
+        let staged = journal::load(self.store)?.1.acknowledgements;
+        for old in staged {
+            let h = objects::parse_object(&old.wire)?.header;
+            if h.expires_at > now {
+                continue;
+            }
+            objects::open_ack(
+                &old.wire,
+                &self.context(
+                    "ack",
+                    self.device_id,
+                    &h.object_id,
+                    self.identity.public_key(),
+                ),
+                self.root,
+                h.expires_at - 1,
+                0,
+                9_007_199_254_740_991,
+            )?;
+            journal::update(self.store, |s| {
+                s.acknowledgements.retain(|v| v.wire != old.wire);
+                Ok(())
+            })?;
+            self.prepare_ack(&h.object_id, now).await?;
+        }
         let Some(p) = journal::load(self.store)?
             .1
             .acknowledgements

@@ -21,6 +21,7 @@ export class S3TransferService {
   async enqueue(event:SealedObject,now:number,historyLimit:number=0,cutoff:number=0):Promise<void> {
     const wire=JSON.stringify(event);
     const snapshot=parseObject(wire);
+    await this.retireExpired(now);
     await this.protocol.openEvent(wire,this.context('event',this.local.deviceId,snapshot.header.objectId,this.local.publicKey),this.local.rootRef,now);
     await updateJournal(this.store,async(s:Journal)=>{
       if (rememberEvent(s,snapshot)) {
@@ -28,6 +29,23 @@ export class S3TransferService {
         if(historyLimit>0)s.history.push(wire);
       }
       retainReceived(s,historyLimit,cutoff);
+    });
+  }
+  async retireExpired(now:number):Promise<void> {
+    await updateJournal(this.store,async(s:Journal)=>{
+      const remaining:Outgoing[]=[];
+      for(const task of s.outbox){
+        const h=parseObject(task.event).header;
+        if(h.expiresAt>now){remaining.push(task);continue;}
+        // Authenticate local terminal state; this never permits expired network delivery.
+        await this.protocol.openEvent(task.event,this.context('event',this.local.deviceId,h.objectId,this.local.publicKey),
+          this.local.rootRef,h.expiresAt-1);
+        if(s.history.includes(task.event)){
+          if(s.expiredEvents===undefined)s.expiredEvents=[];
+          if(!s.expiredEvents.includes(h.objectId))s.expiredEvents.push(h.objectId);
+        }
+      }
+      s.outbox=remaining;
     });
   }
   private async putExact(path:string,wire:string,etag:string|null):Promise<void> {
@@ -39,6 +57,7 @@ export class S3TransferService {
     }
   }
   async uploadOne(now:number):Promise<boolean> {
+    await this.retireExpired(now);
     const task=(await loadJournal(this.store)).state.outbox[0]; if (task===undefined) return false;
     const event=parseObject(task.event);
     await this.protocol.openEvent(task.event,this.context('event',this.local.deviceId,event.header.objectId,this.local.publicKey),this.local.rootRef,now);
@@ -129,6 +148,15 @@ export class S3TransferService {
     });
   }
   async flushAck(now:number):Promise<boolean> {
+    // Remove expired staged ACKs first. Fresh ranges are rebuilt with a new revision/nonce.
+    const expired=(await loadJournal(this.store)).state.acknowledgements.filter((v:Publication)=>parseObject(v.wire).header.expiresAt<=now);
+    for(const old of expired){
+      const h=parseObject(old.wire).header;
+      await this.protocol.openAck(old.wire,this.context('ack',this.local.deviceId,h.objectId,this.local.publicKey),
+        this.local.rootRef,h.expiresAt-1,0,9007199254740991);
+      await updateJournal(this.store,async(s:Journal)=>{s.acknowledgements=s.acknowledgements.filter((v:Publication)=>v.wire!==old.wire);});
+      await this.prepareAck(h.objectId,now);
+    }
     const p=(await loadJournal(this.store)).state.acknowledgements[0];if (p===undefined) return false;
     const ack=parseObject(p.wire);if (ack.header.expiresAt<=now) throw new JoinError('expired');
     try { await this.putExact(objectPath(ack.header),p.wire,p.etag); }

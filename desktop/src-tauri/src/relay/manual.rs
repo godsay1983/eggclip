@@ -363,9 +363,16 @@ async fn sync(
     };
     let mut receiving = super::realtime_runtime::Session::begin(db, context, policy)?;
     let result = tokio::time::timeout(std::time::Duration::from_secs(45), async {
+        let mut phase_error = None;
         for _ in 0..8 {
-            if !transfer.upload_one(now()?).await? {
-                break;
+            match transfer.upload_one(now()?).await {
+                Ok(false) => break,
+                Ok(true) => {}
+                Err(e @ ("network" | "conflict" | "expired")) => {
+                    phase_error = Some(e);
+                    break;
+                }
+                Err(e) => return Err(e),
             }
             // Only signal after index publication and durable local dequeue.
             // The view reads current guarded counts; no content or stale count crosses the event bus.
@@ -421,20 +428,32 @@ async fn sync(
                     {
                         Ok(page) => receiving.observe(page)?,
                         Err("expired") => {}
+                        Err(e @ ("network" | "notFound" | "conflict")) => {
+                            phase_error = Some(e);
+                        }
                         Err(e) => return Err(e),
                     }
                 }
-                transfer.flush_ack(now()?).await?;
+                match transfer.flush_ack(now()?).await {
+                    Ok(_) => {}
+                    Err(e @ ("network" | "conflict" | "expired")) => {
+                        phase_error = Some(e);
+                    }
+                    Err(e) => return Err(e),
+                }
                 match transfer
                     .receive_ack(&peer.device_id, fixed::<32>(&peer.identity)?, now()?)
                     .await
                 {
                     Ok(_) | Err("expired") => {}
+                    Err(e @ ("network" | "conflict")) => {
+                        phase_error = Some(e);
+                    }
                     Err(e) => return Err(e),
                 }
             }
         }
-        Ok(())
+        phase_error.map_or(Ok(()), Err)
     })
     .await
     .unwrap_or(Err("network"));
@@ -552,6 +571,8 @@ pub(super) fn view(
             direction: if sent { "sent" } else { "received" }.into(),
             delivery: if !sent {
                 "received"
+            } else if state.expired_events.contains(&h.object_id) {
+                "expired"
             } else if pending {
                 if h.expires_at <= time {
                     "expired"
@@ -577,7 +598,9 @@ pub(super) fn view(
     };
     let mut retained = 0;
     received.retain(|v| {
-        if v.delivery == "pending" || v.delivery == "expired" {
+        if state.outbox.iter().any(|task| {
+            objects::parse_object(&task.event).is_ok_and(|event| event.header.object_id == v.id)
+        }) {
             return true;
         }
         retained += 1;

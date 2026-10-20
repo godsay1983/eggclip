@@ -1,5 +1,13 @@
 # S3-06 transfer engine — implementation status
 
+## 2026-10-20 local recovery correction
+
+No network schema or cryptographic changes. Local journal v1 gains an optional `expiredEvents` list of terminal event IDs (Rust defaults missing lists to empty; ArkTS accepts missing lists). It is bounded by retained history (100 max), pruned with history, and never sent to S3. Old journals migrate on the next CAS without resetting identity, counters, checkpoints or ciphertext. Downgrading to a Rust version that denies this new local field is not supported; do not reset a journal to work around downgrade errors.
+
+Before enqueue/upload, authenticate expired local outbox entries using their original validity boundary solely for local retirement, then remove them atomically. Never republish or refresh expired event lifetimes. They remain `expired`, not `uploaded`, only while history policy retains them; `publishedSeq` must not advance on retirement. Expired ACK publications are authenticated, retired, and regenerated from valid received ranges with a new revision/nonce and normal ETag checks. Reserved revisions and checkpoints are preserved.
+
+Recoverable upload and ACK errors allow receiving to proceed; final status still reports the failure. Storage, stale epoch, identity, signature and revocation failures abort. Desktop automatic clipboard application still requires a fully successful, complete pass; recovery history never overwrites the clipboard. Read-only status does not start network work.
+
 S3-08 now adds [owner-signed membership distribution](MEMBERSHIP.md) before each transfer pass. Upgraded enrolled peers can authenticate one another without routing through the owner. This does not complete rotation, revocation, key recovery or cloud cleanup.
 
 Updated: 2026-09-13. **S3-06/07 transfer and automatic policy implementation is complete.** Desktop copies enqueue automatically in S3 mode; Windows live reception can apply automatically only after catch-up. Harmony stays foreground-only with PasteButton sending and explicit copy. Saving settings/enrolling alone never publishes existing clipboard content. Real device/service acceptance remains S3-10. Wire schema and encryption are unchanged.

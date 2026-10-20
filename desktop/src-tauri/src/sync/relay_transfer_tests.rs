@@ -360,8 +360,146 @@ async fn offline_local_queue_does_not_call_network_and_duplicate_origin_is_rejec
     assert!(service.enqueue(&event(1, &id), NOW).is_err());
     assert_eq!(journal::load(&store).unwrap().1.outbox.len(), 1);
     assert!(service.upload_one(NOW).await.is_err());
-    assert!(service.upload_one(NOW + objects::TTL).await.is_err());
-    assert_eq!(journal::load(&store).unwrap().1.outbox.len(), 1);
+    assert!(!service.upload_one(NOW + objects::TTL).await.unwrap());
+    assert_eq!(journal::load(&store).unwrap().1.outbox.len(), 0);
+    assert!(journal::load(&store).unwrap().1.expired_events.is_empty());
+}
+
+#[tokio::test]
+async fn expired_outbox_and_ack_do_not_block_fresh_delivery_after_restart() {
+    let ca = db();
+    let cb = db();
+    let sa = SqliteJournal {
+        db: &ca,
+        namespace: A,
+    };
+    let sb = SqliteJournal {
+        db: &cb,
+        namespace: B,
+    };
+    let net = Network::new();
+    let ia = Ed25519Identity::from_seed([11; 32]);
+    let ib = Ed25519Identity::from_seed([12; 32]);
+    let a = RelayTransfer {
+        store: &sa,
+        transport: &net,
+        space_id: SPACE,
+        key_version: 1,
+        device_id: A,
+        root: &[7; 32],
+        identity: &ia,
+    };
+    let b = RelayTransfer {
+        store: &sb,
+        transport: &net,
+        space_id: SPACE,
+        key_version: 1,
+        device_id: B,
+        root: &[7; 32],
+        identity: &ib,
+    };
+    a.enqueue(&event(1, &ia), NOW).unwrap();
+    a.upload_one(NOW).await.unwrap();
+    b.receive_page(A, ia.public_key(), 0, NOW, 50)
+        .await
+        .unwrap();
+    let old_ack = journal::load(&sb).unwrap().1.acknowledgements[0]
+        .wire
+        .clone();
+    let expired = event(2, &ia);
+    a.enqueue_with_history(&expired, NOW, 50, 0).unwrap();
+    let later = NOW + objects::TTL + 1;
+    let mut h = event(3, &ia).header;
+    h.created_at = later;
+    h.expires_at = later + objects::TTL;
+    let fresh = objects::seal_event(h, "fresh synthetic", 0, &[7; 32], &ia).unwrap();
+    a.enqueue_with_history(&fresh, later, 50, 0).unwrap();
+    let s = journal::load(&sa).unwrap().1;
+    assert_eq!(s.outbox.len(), 1);
+    assert_eq!(s.expired_events, vec![expired.header.object_id.clone()]);
+    a.upload_one(later).await.unwrap();
+    assert!(!net
+        .values
+        .borrow()
+        .contains_key(&expired.header.path().unwrap()));
+    assert_eq!(
+        b.receive_page(A, ia.public_key(), 0, later, 50)
+            .await
+            .unwrap(),
+        1
+    );
+    b.flush_ack(later).await.unwrap();
+    assert!(journal::load(&sb).unwrap().1.acknowledgements.is_empty());
+    let h = objects::parse_object(&old_ack).unwrap().header;
+    let ack = net
+        .values
+        .borrow()
+        .get(&h.path().unwrap())
+        .unwrap()
+        .0
+        .clone();
+    assert_ne!(old_ack, ack);
+    assert!(objects::parse_object(&ack).unwrap().header.revision > h.revision);
+    assert!(a.receive_ack(B, ib.public_key(), later).await.unwrap());
+    let s = journal::load(&sa).unwrap().1;
+    assert!(s.outbox.is_empty());
+    assert_eq!(s.published_seq, 3);
+    assert_eq!(s.expired_events, vec![expired.header.object_id]);
+    journal::update(&sa, |s| journal::retain_received(s, 0, 0)).unwrap();
+    assert!(journal::load(&sa).unwrap().1.expired_events.is_empty());
+}
+
+#[test]
+fn legacy_journal_migrates_terminal_outcomes_without_resetting_state() {
+    let c = db();
+    let store = SqliteJournal {
+        db: &c,
+        namespace: A,
+    };
+    let mut legacy = serde_json::to_value(journal::Journal::default()).unwrap();
+    legacy.as_object_mut().unwrap().remove("expiredEvents");
+    legacy["publishedSeq"] = serde_json::json!(7);
+    store.compare_and_set(None, &legacy.to_string()).unwrap();
+    let state = journal::load(&store).unwrap().1;
+    assert_eq!(state.published_seq, 7);
+    assert!(state.expired_events.is_empty());
+    journal::update(&store, |_| Ok(())).unwrap();
+    assert!(store.read().unwrap().unwrap().contains("expiredEvents"));
+}
+
+#[test]
+fn expired_retirement_does_not_bypass_authentication() {
+    let c = db();
+    let store = SqliteJournal {
+        db: &c,
+        namespace: A,
+    };
+    let net = Network::new();
+    let id = Ed25519Identity::from_seed([11; 32]);
+    let service = RelayTransfer {
+        store: &store,
+        transport: &net,
+        space_id: SPACE,
+        key_version: 1,
+        device_id: A,
+        root: &[7; 32],
+        identity: &id,
+    };
+    service
+        .enqueue_with_history(&event(1, &id), NOW, 50, 0)
+        .unwrap();
+    journal::update(&store, |s| {
+        let mut bad = objects::parse_object(&s.outbox[0].event)?;
+        bad.header.revision += 1;
+        s.outbox[0].event = serde_json::to_string(&bad).unwrap();
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(service.retire_expired(NOW + objects::TTL), Err("signature"));
+    let state = journal::load(&store).unwrap().1;
+    assert_eq!(state.outbox.len(), 1);
+    assert!(state.expired_events.is_empty());
+    assert_eq!(net.counter.get(), 0);
 }
 #[test]
 fn sqlite_restart_cas_and_storage_failure_preserve_pending_content() {

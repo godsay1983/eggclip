@@ -5,7 +5,7 @@ import ts from 'typescript';
 type Header={objectId:string;deviceId:string;createdAt:number;expiresAt:number};
 type Row={id:string;text:string;direction:string;delivery:string};
 type View={pending:number;received:Row[];status:string;members:{deviceId:string;local:boolean;owner:boolean}[]};
-type Journal={history:string[];latest:string|null;outbox:{event:string}[]};
+type Journal={history:string[];latest:string|null;outbox:{event:string}[];expiredEvents?:string[]};
 const now=Date.now();
 const event=(id:string,deviceId:string,createdAt=now,expiresAt=now+100000)=>JSON.stringify({header:{objectId:id,deviceId,createdAt,expiresAt}});
 
@@ -27,6 +27,15 @@ function fixture(state:Journal){
 }
 
 describe('Harmony unified S3 record view',()=>{
+  it('keeps retired expiry distinct from upload and applies ordinary retention',async()=>{
+    const expired=event('expired','local',now-200000,now-1),fresh=event('fresh','peer');
+    const f=fixture({history:[expired,fresh],latest:fresh,outbox:[],expiredEvents:['expired']});
+    const v=await f.read(true,50,'synced');
+    expect(v.pending).toBe(0);expect(v.status).toBe('synced');
+    expect(v.received.find(r=>r.id==='expired')?.delivery).toBe('expired');
+    expect((await f.read(true,1,'synced')).received.map(r=>r.id)).toEqual(['fresh']);
+    expect((await f.read(false)).received.map(r=>r.id)).toEqual(['fresh']);
+  });
   it('refreshes member display independently of the decryption epoch and retains revoked state on local reads',async()=>{
     const f=fixture({history:[],latest:null,outbox:[]});
     f.native.readMembers.mockResolvedValue({members:[{deviceId:'peer',identity:'peer-pinned'}],status:'revoked'});

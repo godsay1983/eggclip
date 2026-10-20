@@ -8,7 +8,7 @@ import { NativeTransfer, S3TransferNativeFactory } from '../relay/S3TransferNati
 import { JoinError } from '../relay/S3BootstrapProtocol';
 import { S3Error } from '../relay/S3Protocol';
 import { eventText, parseObject } from '../relay/S3ObjectProtocol';
-import { Journal, loadJournal, updateJournal, retainReceived } from './S3Journal';
+import { Journal, Outgoing, loadJournal, updateJournal, retainReceived } from './S3Journal';
 import { S3SettingsRdbRepository } from '../../data/repositories/S3SettingsRdbRepository';
 import { decodeRelaySettings } from '../relay/S3SettingsService';
 
@@ -83,9 +83,17 @@ export class S3ManualService {
   }
   private async sync(n:NativeTransfer,policy:AppSettings,uploaded:(pending:number,id:string,retain:boolean)=>void):Promise<void>{
     await n.refreshMembers();
+    let phaseError='';
     for(let i=0;i<8;i++){
+      const now=Date.now();
+      await n.service.retireExpired(now);
       const task=(await loadJournal(n.store)).state.outbox[0];
-      if(!await n.service.uploadOne(Date.now()))break;
+      try{if(!await n.service.uploadOne(now))break;}
+      catch(e){
+        if(e instanceof JoinError && ['network','conflict','expired'].includes(e.code)){phaseError=e.code;break;}
+        if(e instanceof JoinError)throw e;
+        throw new JoinError('network');
+      }
       // Report durable outbox state immediately, before downstream GET/LIST/ACK.
       // A PUT alone is not enough: uploadOne also confirms the index and local commit.
       const pending=(await loadJournal(n.store)).state.outbox.length;
@@ -93,7 +101,7 @@ export class S3ManualService {
       const id=task===undefined?'':parseObject(task.event).header.objectId;
       try{uploaded(pending,id,policy.historyEnabled);}catch(_){/* A detached view cannot fail a committed upload. */}
     }
-    if(!policy.autoReceiveEnabled)return;
+    if(!policy.autoReceiveEnabled){if(phaseError!=='')throw new JoinError(phaseError);return;}
     for(const peer of n.context.peers){
       const scope=n.context.scope;
       const prefix=`${scope.config.prefix}spaces/${scope.spaceId}/v${scope.keyVersion}/devices/${peer.deviceId}/indexes/`;
@@ -108,12 +116,22 @@ export class S3ManualService {
       pages.sort((a:number,b:number)=>b-a);
       for(const page of pages){
         try{await n.service.receivePage(peer.deviceId,peer.identity,page,Date.now(),policy.historyEnabled?policy.historyLimit:0);}
-        catch(e){if(e instanceof JoinError){if(e.code!=='expired')throw e;}else throw new JoinError('network');}
+        catch(e){if(e instanceof JoinError){
+          if(['network','notFound','conflict'].includes(e.code))phaseError=e.code;
+          else if(e.code!=='expired')throw e;
+        }else throw new JoinError('network');}
       }
-      await n.service.flushAck(Date.now());
+      try{await n.service.flushAck(Date.now());}
+      catch(e){if(e instanceof JoinError){
+        if(['network','conflict','expired'].includes(e.code))phaseError=e.code;else throw e;
+      }else throw new JoinError('network');}
       try{await n.service.receiveAck(peer.deviceId,peer.identity,Date.now());}
-      catch(e){if(e instanceof JoinError){if(e.code!=='expired')throw e;}else throw new JoinError('network');}
+      catch(e){if(e instanceof JoinError){
+        if(['network','conflict'].includes(e.code))phaseError=e.code;
+        else if(e.code!=='expired')throw e;
+      }else throw new JoinError('network');}
     }
+    if(phaseError!=='')throw new JoinError(phaseError);
   }
   private async view(n:NativeTransfer,status:string,policy:AppSettings):Promise<S3ManualView>{
     const state=(await loadJournal(n.store)).state;
@@ -132,7 +150,8 @@ export class S3ManualService {
       const opened=await n.protocol.openEvent(wire,{kind:'event',spaceId:n.context.scope.spaceId,keyVersion:n.context.scope.keyVersion,
         deviceId:h.deviceId,objectId:h.objectId,identity},n.context.rootRef,Math.min(Date.now(),h.expiresAt-1));
       received.push({id:h.objectId,text:eventText(opened.data),createdAt:h.createdAt,deviceId:h.deviceId,
-        direction:sent?'sent':'received',delivery:!sent?'received':pending?(h.expiresAt<=Date.now()?'expired':'pending'):'uploaded'});
+        direction:sent?'sent':'received',delivery:!sent?'received':(state.expiredEvents ?? []).includes(h.objectId)?'expired':
+          pending?(h.expiresAt<=Date.now()?'expired':'pending'):'uploaded'});
     }
     received.sort((a:S3ReceivedText,b:S3ReceivedText)=>b.createdAt-a.createdAt || b.deviceId.localeCompare(a.deviceId) || b.id.localeCompare(a.id));
     await n.check();
@@ -144,7 +163,7 @@ export class S3ManualService {
     let cleanupPending=false;
     try{cleanupPending=n.readCleanupPending===undefined?false:await n.readCleanupPending();}catch(_){cleanupPending=true;}
     return {configured:true,status,cleanupPending,pending:state.outbox.length,members,received:received.filter((v:S3ReceivedText)=>{
-      if(v.delivery==='pending' || v.delivery==='expired')return true;
+      if(state.outbox.some((task:Outgoing)=>parseObject(task.event).header.objectId===v.id))return true;
       retained++;return retained<=limit;
     })};
   }

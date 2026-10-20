@@ -54,6 +54,7 @@ impl fmt::Display for ClipboardTextError {
 pub enum ClipboardEventSource {
     Local,
     RemoteWriteEcho,
+    Unchanged,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -115,6 +116,9 @@ struct SuppressionToken {
 pub struct SuppressionTracker {
     ttl: Duration,
     tokens: VecDeque<SuppressionToken>,
+    // A bounded in-memory content baseline survives RDP sequence churn and delayed echoes.
+    // Never persist it or use it to suppress an explicit user send.
+    last_content: Option<ClipboardText>,
 }
 
 impl Default for SuppressionTracker {
@@ -128,11 +132,16 @@ impl SuppressionTracker {
         Self {
             ttl,
             tokens: VecDeque::new(),
+            last_content: None,
         }
     }
 
     pub fn remember_remote_write(&mut self, item: &ClipboardText, sequence: Option<u64>) {
         self.prune_expired(Instant::now());
+        self.last_content = Some(item.clone());
+        if self.tokens.len() >= 32 {
+            self.tokens.pop_front();
+        }
         self.tokens.push_back(SuppressionToken {
             digest: item.digest(),
             sequence,
@@ -147,6 +156,8 @@ impl SuppressionTracker {
     ) -> ClipboardEventSource {
         let now = Instant::now();
         self.prune_expired(now);
+        let unchanged = self.last_content.as_ref() == Some(item);
+        self.last_content = Some(item.clone());
         let matched_index = self.tokens.iter().position(|token| {
             token.digest == item.digest()
                 && match (token.sequence, sequence) {
@@ -160,6 +171,8 @@ impl SuppressionTracker {
         if let Some(index) = matched_index {
             self.tokens.remove(index);
             ClipboardEventSource::RemoteWriteEcho
+        } else if unchanged {
+            ClipboardEventSource::Unchanged
         } else {
             ClipboardEventSource::Local
         }
@@ -280,6 +293,15 @@ pub(crate) fn write_remote_if_unchanged(
     if clipboard_sequence() != Some(expected) {
         return Ok(None);
     }
+    // RDP may already have delivered this value. Avoid another write/notification round-trip.
+    let current: Result<String, _> = clipboard_win::get(clipboard_win::formats::Unicode);
+    if clipboard_sequence() != Some(expected) {
+        return Ok(None);
+    }
+    if current.as_deref().ok() == Some(item.as_str()) {
+        suppression.remember_remote_write(item, Some(expected));
+        return Ok(Some(expected));
+    }
     let cloud =
         clipboard_win::raw::register_format("CanUploadToCloudClipboard").ok_or("clipboard")?;
     clipboard_win::raw::empty().map_err(|_| "clipboard")?;
@@ -311,6 +333,10 @@ fn write_suppressed_clipboard_item(app: &AppHandle, item: &ClipboardText) -> Res
         .map_err(|_| "剪贴板回环抑制状态锁已损坏".to_owned())?;
     let mut clipboard =
         arboard::Clipboard::new().map_err(|error| format!("无法访问系统剪贴板：{error}"))?;
+    if clipboard.get_text().ok().as_deref() == Some(item.as_str()) {
+        suppression.remember_remote_write(item, clipboard_sequence());
+        return Ok(());
+    }
     set_eggclip_clipboard_text(&mut clipboard, item)?;
     suppression.remember_remote_write(item, clipboard_sequence());
     Ok(())
@@ -394,7 +420,7 @@ pub fn start_clipboard_monitor(app: AppHandle) {
                                 continue;
                             }
                         };
-                        if source == ClipboardEventSource::RemoteWriteEcho {
+                        if source != ClipboardEventSource::Local {
                             continue;
                         }
                         if !monitored.sync_allowed {
@@ -510,7 +536,7 @@ pub fn start_clipboard_monitor(app: AppHandle) {
                         continue;
                     }
                 };
-                if source == ClipboardEventSource::RemoteWriteEcho {
+                if source != ClipboardEventSource::Local {
                     continue;
                 }
 
@@ -654,7 +680,7 @@ mod tests {
     }
 
     #[test]
-    fn suppresses_a_remote_write_echo_once() {
+    fn suppresses_repeated_remote_echoes_even_after_the_token_is_consumed() {
         let item = ClipboardText::parse("from desktop peer").expect("valid clipboard text");
         let mut tracker = SuppressionTracker::default();
 
@@ -666,12 +692,12 @@ mod tests {
         );
         assert_eq!(
             tracker.classify_update(&item, Some(42)),
-            ClipboardEventSource::Local,
+            ClipboardEventSource::Unchanged,
         );
     }
 
     #[test]
-    fn allows_same_text_after_suppression_expires() {
+    fn delayed_same_content_is_suppressed_after_the_sequence_token_expires() {
         let item = ClipboardText::parse("repeat later").expect("valid clipboard text");
         let mut tracker = SuppressionTracker::new(Duration::from_millis(1));
 
@@ -680,12 +706,12 @@ mod tests {
 
         assert_eq!(
             tracker.classify_update(&item, None),
-            ClipboardEventSource::Local
+            ClipboardEventSource::Unchanged
         );
     }
 
     #[test]
-    fn allows_same_text_with_a_different_clipboard_sequence() {
+    fn suppresses_rdp_same_text_with_a_different_clipboard_sequence() {
         let item = ClipboardText::parse("same text, new copy").expect("valid clipboard text");
         let mut tracker = SuppressionTracker::default();
 
@@ -693,11 +719,41 @@ mod tests {
 
         assert_eq!(
             tracker.classify_update(&item, Some(8)),
-            ClipboardEventSource::Local
+            ClipboardEventSource::Unchanged
         );
         assert_eq!(
             tracker.classify_update(&item, Some(7)),
             ClipboardEventSource::RemoteWriteEcho
+        );
+    }
+
+    #[test]
+    fn automatic_capture_deduplicates_consecutive_text_but_preserves_a_b_a() {
+        let a = ClipboardText::parse("synthetic A").unwrap();
+        let b = ClipboardText::parse("synthetic B").unwrap();
+        let mut tracker = SuppressionTracker::default();
+        assert_eq!(
+            tracker.classify_update(&a, Some(1)),
+            ClipboardEventSource::Local
+        );
+        for seq in 2..20 {
+            assert_eq!(
+                tracker.classify_update(&a, Some(seq)),
+                ClipboardEventSource::Unchanged
+            );
+        }
+        tracker.remember_remote_write(&a, Some(20));
+        assert_eq!(
+            tracker.classify_update(&a, Some(21)),
+            ClipboardEventSource::Unchanged
+        );
+        assert_eq!(
+            tracker.classify_update(&b, Some(22)),
+            ClipboardEventSource::Local
+        );
+        assert_eq!(
+            tracker.classify_update(&a, Some(23)),
+            ClipboardEventSource::Local
         );
     }
 

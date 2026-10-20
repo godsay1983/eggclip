@@ -32,7 +32,7 @@ describe('S3 automatic receive/retry policy',()=>{
     const ServiceClass=module.S3ManualService as new(context:object,active:()=>boolean)=>{sync(n:unknown,policy:unknown,uploaded:(pending:number)=>void):Promise<void>};
     const service=new ServiceClass({},()=>true);const progress=vi.fn();let rejectList!:(error:Error)=>void;
     const upload=vi.fn(async()=>false).mockImplementationOnce(async()=>{pending=0;return true;});
-    const pass={store:{},refreshMembers:vi.fn(async()=>{}),check:vi.fn(async()=>{}),service:{uploadOne:upload},
+    const pass={store:{},refreshMembers:vi.fn(async()=>{}),check:vi.fn(async()=>{}),service:{retireExpired:vi.fn(async()=>{}),uploadOne:upload},
       context:{scope:{config:{prefix:'eggclip/'},spaceId:'synthetic',keyVersion:1},peers:[{deviceId:'peer',identity:'synthetic'}]},
       client:{listPrefix:vi.fn(()=>new Promise<never>((_r,reject)=>rejectList=reject))}};
     const running=service.sync(pass,{autoReceiveEnabled:true,historyEnabled:true},progress);
@@ -40,6 +40,7 @@ describe('S3 automatic receive/retry policy',()=>{
     expect(progress).toHaveBeenCalledExactlyOnceWith(0,'synthetic-event',true);
     rejectList(new JoinError('network'));await expect(running).rejects.toMatchObject({code:'network'});
     progress.mockClear();upload.mockRejectedValueOnce(new JoinError('network'));pending=1;
+    pass.client.listPrefix.mockRejectedValueOnce(new JoinError('network'));
     await expect(service.sync(pass,{autoReceiveEnabled:true},progress)).rejects.toMatchObject({code:'network'});expect(progress).not.toHaveBeenCalled();
     upload.mockResolvedValueOnce(true);pass.check.mockRejectedValueOnce(new JoinError('stale'));
     await expect(service.sync(pass,{autoReceiveEnabled:true},progress)).rejects.toMatchObject({code:'stale'});expect(progress).not.toHaveBeenCalled();

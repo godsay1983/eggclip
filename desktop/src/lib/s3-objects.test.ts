@@ -26,7 +26,7 @@ type Index = typeof vector.indexData;
 type Ack = typeof vector.ackData;
 type Context = Pick<Header,'kind'|'spaceId'|'keyVersion'|'deviceId'|'objectId'> & {identity:string};
 type Checkpoint = {path:string;revision:number;signature:string};
-type JournalState = {outbox:{event:string;index:{wire:string;etag:string|null}|null}[];seen:unknown[];latest:string|null;history:string[];acknowledgements:unknown[];receipts:string[];checkpoints:unknown[];publishedSeq:number};
+type JournalState = {outbox:{event:string;index:{wire:string;etag:string|null}|null}[];seen:unknown[];latest:string|null;history:string[];acknowledgements:unknown[];receipts:string[];checkpoints:unknown[];publishedSeq:number;expiredEvents?:string[]};
 const cache = new Map<string, unknown>();
 // Module loader is shared by wire, context and native-storage contract tests.
 function load<T>(file:string):T {
@@ -166,6 +166,7 @@ describe('S3-05 actual ArkTS / Rust / independent Node shared objects',()=>{
 });
 
 type Transfer = {
+  retireExpired(now:number):Promise<void>;
   enqueue(v:Sealed,now:number,limit?:number,cutoff?:number):Promise<void>;uploadOne(now:number):Promise<boolean>;
   receivePage(device:string,identity:string,page:number,now:number,history:number):Promise<number>;
   flushAck(now:number):Promise<boolean>;receiveAck(device:string,identity:string,now:number):Promise<boolean>;
@@ -277,6 +278,70 @@ describe('actual ArkTS durable transfer closure',()=>{
     await expect(a.uploadOne(now)).rejects.toThrow('network');const staged=s.state().outbox[0].index!.wire;
     net.put=put;const restarted=transfer(s,net);await restarted.uploadOne(now);
     expect(net.values.get(core.objectPath(JSON.parse(staged).header))?.wire).toBe(staged);expect(s.state().outbox).toHaveLength(0);
+  });
+  it('retires expired heads durably, then uploads and receives fresh events after restart',async()=>{
+    const net=new ObjectMemory(),sa=new JournalMemory(),sb=new JournalMemory();
+    const a=transfer(sa,net),b=transfer(sb,net,true),later=vector.event.header.expiresAt+1;
+    await a.enqueue(vector.event,now,50);
+    const fresh=await p.sealEvent({...vector.event.header,revision:3,objectId:'55555555-5555-4555-8555-555555555555',
+      createdAt:later,expiresAt:later+86400000},'fresh synthetic',0,root,id);
+    await a.enqueue(fresh,later,50);
+    expect(sa.state().outbox).toHaveLength(1);
+    expect(sa.state().expiredEvents).toEqual([vector.event.header.objectId]);
+    const restarted=transfer(sa,net);
+    await restarted.uploadOne(later);
+    expect(net.values.has(core.objectPath(vector.event.header))).toBe(false);
+    expect(sa.state().outbox).toHaveLength(0);
+    expect(sa.state().expiredEvents).toEqual([vector.event.header.objectId]);
+    expect(sa.state().publishedSeq).toBe(3);
+    expect(await b.receivePage(vector.event.header.deviceId,vector.identity,0,later,50)).toBe(1);
+    await b.flushAck(later);
+    expect(await restarted.receiveAck(otherId,otherPublic,later)).toBe(true);
+  });
+  it('does not report an expired task as uploaded or retain it with history disabled',async()=>{
+    const net=new ObjectMemory(),s=new JournalMemory(),a=transfer(s,net);
+    await a.enqueue(vector.event,now,0);
+    expect(await a.uploadOne(vector.event.header.expiresAt)).toBe(false);
+    expect(net.counter).toBe(0);
+    expect(s.state().publishedSeq).toBe(0);
+    expect(s.state().outbox).toHaveLength(0);
+    expect(s.state().history).toHaveLength(0);
+    expect(s.state().expiredEvents??[]).toHaveLength(0);
+  });
+  it('preserves pending work on retirement CAS failure and retries safely',async()=>{
+    const net=new ObjectMemory(),s=new JournalMemory(),a=transfer(s,net);
+    await a.enqueue(vector.event,now,50);s.fail=true;
+    await expect(a.uploadOne(vector.event.header.expiresAt)).rejects.toThrow('storage');
+    expect(s.state().outbox).toHaveLength(1);expect(net.counter).toBe(0);
+    s.fail=false;expect(await transfer(s,net).uploadOne(vector.event.header.expiresAt)).toBe(false);
+    expect(s.state().expiredEvents).toEqual([vector.event.header.objectId]);
+  });
+  it('does not retire an expired envelope whose authenticated fields were tampered with',async()=>{
+    const net=new ObjectMemory(),s=new JournalMemory(),a=transfer(s,net);
+    await a.enqueue(vector.event,now,50);
+    const state=s.state(),bad=JSON.parse(state.outbox[0].event) as Sealed;
+    bad.header.revision++;
+    state.outbox[0].event=wire(bad);s.value=JSON.stringify(state);
+    await expect(a.uploadOne(vector.event.header.expiresAt)).rejects.toThrow('signature');
+    expect(s.state().outbox).toHaveLength(1);expect(s.state().expiredEvents??[]).toHaveLength(0);
+    expect(net.counter).toBe(0);
+  });
+  it('rebuilds an expired staged ACK from fresh received ranges without replaying old bytes',async()=>{
+    const net=new ObjectMemory(),sa=new JournalMemory(),sb=new JournalMemory();
+    const a=transfer(sa,net),b=transfer(sb,net,true),later=vector.event.header.expiresAt+1;
+    await a.enqueue(vector.event,now);await a.uploadOne(now);
+    await b.receivePage(vector.event.header.deviceId,vector.identity,0,now,50);
+    const old=sb.state().acknowledgements[0] as {wire:string};
+    const fresh=await p.sealEvent({...vector.event.header,revision:3,objectId:'55555555-5555-4555-8555-555555555555',
+      createdAt:later,expiresAt:later+86400000},'fresh synthetic',0,root,id);
+    await a.enqueue(fresh,later);await a.uploadOne(later);
+    await b.receivePage(vector.event.header.deviceId,vector.identity,0,later,50);
+    await transfer(sb,net,true).flushAck(later);
+    expect(sb.state().acknowledgements).toHaveLength(0);
+    const ack=net.values.get(core.objectPath(core.parseObject(old.wire).header))!;
+    expect(ack.wire).not.toBe(old.wire);
+    expect(core.parseObject(ack.wire).header.revision).toBeGreaterThan(core.parseObject(old.wire).header.revision);
+    expect(await a.receiveAck(otherId,otherPublic,later)).toBe(true);
   });
   it('archives encrypted sends atomically, keeps them after upload, and honors retention without losing pending work',async()=>{
     const net=new ObjectMemory(),s=new JournalMemory(),a=transfer(s,net);
