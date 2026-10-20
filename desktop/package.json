@@ -4,7 +4,7 @@
   "description": "EggClip LAN clipboard desktop application",
   "type": "module",
   "engines": {
-    "node": "24.21.0",
+    "node": "24.22.0",
     "pnpm": "12.4.1"
   },
   "scripts": {
