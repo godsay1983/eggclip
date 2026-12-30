@@ -61,11 +61,44 @@ export class AesGcmCryptoService {
     for (const transform of AES_GCM_TRANSFORMS) {
       const encrypted = encryptWithTransform(transform, key.value, nonce.value, aad.value, plaintext.value);
       if (encrypted !== null) {
-        return {
-          ok: true,
-          body: encodeBase64Url(encrypted.body),
-          tag: encodeBase64Url(encrypted.tag)
-        };
+        return encodeEncrypted(encrypted);
+      }
+    }
+    return failedEncrypt(AesGcmCryptoError.PLATFORM_CRYPTO_FAILED, 'cipher');
+  }
+
+  async encryptBytesAsync(
+    key: Uint8Array,
+    nonceBase64Url: string,
+    aad: Uint8Array,
+    plaintext: Uint8Array
+  ): Promise<AesGcmEncryptResult> {
+    if (key.length !== AES_256_KEY_BYTES) {
+      return failedEncrypt(AesGcmCryptoError.INVALID_LENGTH, 'key');
+    }
+    const nonce = decodeRequired(nonceBase64Url, AES_GCM_NONCE_BYTES, 'nonce');
+    if (!nonce.ok || nonce.value === undefined) {
+      return failedEncrypt(nonce.error, nonce.field);
+    }
+
+    for (const transform of AES_GCM_TRANSFORMS) {
+      let symKey: cryptoFramework.SymKey | null = null;
+      try {
+        symKey = await cryptoFramework.createSymKeyGenerator('AES256').convertKey({ data: key });
+        const params: cryptoFramework.GcmParamsSpec = gcmParams(nonce.value, aad, new Uint8Array(0));
+        const cipher = cryptoFramework.createCipher(transform);
+        await cipher.init(cryptoFramework.CryptoMode.ENCRYPT_MODE, symKey, params);
+        const output: Uint8Array = (await cipher.doFinal({ data: plaintext })).data;
+        const encrypted = splitEncrypted(output, params.authTag.data);
+        if (encrypted !== null) {
+          return encodeEncrypted(encrypted);
+        }
+      } catch (_) {
+        continue;
+      } finally {
+        if (symKey !== null) {
+          symKey.clearMem();
+        }
       }
     }
     return failedEncrypt(AesGcmCryptoError.PLATFORM_CRYPTO_FAILED, 'cipher');
@@ -137,21 +170,33 @@ function encryptWithTransform(
     const cipher = cryptoFramework.createCipher(transform);
     cipher.initSync(cryptoFramework.CryptoMode.ENCRYPT_MODE, symKey, params);
     const output = cipher.doFinalSync({ data: plaintext }).data;
-    const paramsTag = params.authTag.data;
-    if (paramsTag.length === AES_GCM_TAG_BYTES) {
-      return {
-        body: output,
-        tag: paramsTag
-      };
-    }
-    if (output.length >= AES_GCM_TAG_BYTES) {
-      return {
-        body: output.subarray(0, output.length - AES_GCM_TAG_BYTES),
-        tag: output.subarray(output.length - AES_GCM_TAG_BYTES)
-      };
-    }
+    return splitEncrypted(output, params.authTag.data);
   } catch (_) {
     return null;
+  }
+  return null;
+}
+
+function encodeEncrypted(encrypted: AesGcmEncryptedBytes): AesGcmEncryptResult {
+  return {
+    ok: true,
+    body: encodeBase64Url(encrypted.body),
+    tag: encodeBase64Url(encrypted.tag)
+  };
+}
+
+function splitEncrypted(output: Uint8Array, paramsTag: Uint8Array): AesGcmEncryptedBytes | null {
+  if (paramsTag.length === AES_GCM_TAG_BYTES) {
+    return {
+      body: output,
+      tag: paramsTag
+    };
+  }
+  if (output.length >= AES_GCM_TAG_BYTES) {
+    return {
+      body: output.subarray(0, output.length - AES_GCM_TAG_BYTES),
+      tag: output.subarray(output.length - AES_GCM_TAG_BYTES)
+    };
   }
   return null;
 }
