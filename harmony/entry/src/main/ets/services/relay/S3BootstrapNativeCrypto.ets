@@ -37,7 +37,7 @@ export class S3BootstrapNativeCrypto implements JoinCrypto {
     const encoder = new util.TextEncoder();
     const clear = encoder.encodeInto(plaintext);
     try {
-      const result = this.cipher.encryptBase64Url(encodeBase64Url(key), nonce, encodeBase64Url(encoder.encodeInto(aad)), encodeBase64Url(clear));
+      const result = await this.cipher.encryptBytesAsync(key, nonce, encoder.encodeInto(aad), clear);
       if (!result.ok || result.body === undefined || result.tag === undefined) throw new JoinError('crypto');
       return { body: result.body, tag: result.tag };
     } finally { clear.fill(0); }
